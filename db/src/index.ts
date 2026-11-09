@@ -16,6 +16,7 @@ import { DualWriteAdapter } from "./dual-write";
 import { MessagesRepository } from "./collections/messages";
 import { SourcesRepository } from "./collections/sources";
 import { SourceSnapshotsRepository } from "./collections/source-snapshots";
+import { SourceDailyCountsRepository } from "./collections/source-daily-counts";
 import { SourceRevisionsRepository } from "./collections/source-revisions";
 import { InterestsRepository } from "./collections/interests";
 import { NotificationMatchesRepository } from "./collections/notification-matches";
@@ -40,8 +41,10 @@ export interface OboDb {
   messages: MessagesRepository;
   /** Sources collection */
   sources: SourcesRepository;
-  /** Observed source listings and counts */
+  /** Count history observed from complete source listings */
   sourceSnapshots: SourceSnapshotsRepository;
+  /** One closing count for each source and Sofia calendar day */
+  sourceDailyCounts: SourceDailyCountsRepository;
   /** Accepted source revisions and their processing state */
   sourceRevisions: SourceRevisionsRepository;
   /** Interests collection */
@@ -96,6 +99,7 @@ function buildRepositories(client: DbClient): OboDb {
     messages: new MessagesRepository(client),
     sources: new SourcesRepository(client),
     sourceSnapshots: new SourceSnapshotsRepository(client),
+    sourceDailyCounts: new SourceDailyCountsRepository(client),
     sourceRevisions: new SourceRevisionsRepository(client),
     interests: new InterestsRepository(client),
     notificationMatches: new NotificationMatchesRepository(client),
