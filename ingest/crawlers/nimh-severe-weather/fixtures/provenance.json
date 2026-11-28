@@ -12,6 +12,12 @@
     "htmlNormalization": "Fixtures include an HTML doctype, Bulgarian document language, UTF-8 metadata, a title and column headings matching the legacy parser's weather column order. These wrapper additions preserve the exact Sofia table rows, forecast and issue markers, recommendation text, entity forms and frozen expected output.",
     "serialization": "HTML fixtures retain compact serialization without indentation whitespace between tags. The entity input keeps its original named and numeric references; the paired browser fixture matches Chromium page.content() after loading that input."
   },
+  "sofiaWindNov12": {
+    "fixture": "sofia-wind-nov12.html",
+    "origin": "Representative HTML from the source package, reconstructed from public OboApp message Ulx79Vpq and its historical warning identifier. The issue timestamp is illustrative.",
+    "storedMessage": "https://oboapp.online/m/Ulx79Vpq",
+    "municipalBulletin": "https://www.sofia.bg/documents/d/guest/buletin-direkciaapp-20261112"
+  },
   "noDanger": {
     "providerUrl": "https://weather.bg/obshtini/index.php?z=u&o=SOF",
     "capturedAt": "2026-11-14T10:33:33.8475109Z",

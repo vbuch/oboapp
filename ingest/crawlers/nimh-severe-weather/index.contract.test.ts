@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { metadata } from "@oboapp/source-nimh-severe-weather/metadata";
 import sourceDefinition from "../../../shared/src/sources/nimh-severe-weather";
 import { createBrowserMock, createSourceStore } from "@/__mocks__/source-contract";
+import { prepareSourceNotificationDelivery } from "@/__mocks__/source-notification-delivery";
 import { getDb } from "@/lib/db";
 import { logger } from "@/lib/logger";
 import { ingest } from "@/messageIngest/from-sources";
@@ -16,6 +17,10 @@ import { crawl } from "./index";
 vi.mock("@/lib/db", () => ({ getDb: vi.fn() }));
 vi.mock("dotenv", () => ({ default: { config: vi.fn() } }));
 vi.mock("@/messageIngest/index", () => ({ messageIngest: vi.fn() }));
+vi.mock("@/lib/embeddings", () => ({ generateEmbedding: vi.fn().mockResolvedValue([1]) }));
+vi.mock("@/event-matching", () => ({
+  processEventMatching: vi.fn().mockResolvedValue({ eventId: "event-1", action: "created", confidence: 1 }),
+}));
 vi.mock("@/geocoding/shared/boundary-utils", () => ({
   loadBoundaries: () => null,
   isWithinBoundaries: () => true,
@@ -101,6 +106,43 @@ function expectedRaw(warning: FrozenWarning): Record<string, unknown> {
 }
 
 describe("published NIMH package to ingestion", () => {
+  it("delivers the November 12 Sofia wind warning and saves the same warning in history", async () => {
+    vi.setSystemTime(new Date("2026-11-11T08:31:00.000Z"));
+    browser.page.content.mockResolvedValue(readFixture("sofia-wind-nov12.html"));
+    const pipeline = await vi.importActual<typeof import("@/messageIngest/index")>("@/messageIngest/index");
+    vi.mocked(messageIngest).mockImplementationOnce(pipeline.messageIngest);
+    const { messages, deliver, send, updateMatch } = prepareSourceNotificationDelivery(store);
+
+    await crawl();
+    expect(await ingest({ sourceType: metadata.id })).toMatchObject({
+      total: 1, ingested: 1, failed: 0,
+    });
+
+    const sourceUrl = "https://weather.bg/obshtini/index.php?z=u&o=SOF&date=2026-11-12&h=e666b9c97db6";
+    const heading = "Жълт код за опасно време за 12.11.2026 (четвъртък)";
+    const wind = "Силен вятър: скорост 14-19 m/s (50-69 km/h)  и/или пориви до 24 m/s (90 km/h)";
+    const text = `${heading}\n\n${wind}`;
+    expect(messages.size).toBe(1);
+    const [messageId] = messages.keys();
+    expect(messages.get(messageId!)).toMatchObject({
+      text,
+      markdownText: `**${heading}**\n\n**Жълт код за вятър**\n- ${wind}`,
+      source: metadata.id,
+      sourceUrl,
+      cityWide: true,
+      locality: "bg.sofia",
+    });
+
+    await deliver(messageId!);
+    expect(send).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      data: expect.objectContaining({ messageId, body: expect.stringContaining("Силен вятър") }),
+    }));
+    expect(send.mock.calls[0]?.[0].data?.body).not.toContain("Няма опасност");
+    expect(updateMatch).toHaveBeenCalledWith("match-1", expect.objectContaining({
+      messageSnapshot: expect.objectContaining({ text, source: metadata.id, sourceUrl }),
+    }));
+  });
+
   it("keeps the catalog identity and non-emergent classification", () => {
     expect(metadata).toEqual(sourceDefinition);
     expect(metadata).toEqual({
