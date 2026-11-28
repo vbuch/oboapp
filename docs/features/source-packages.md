@@ -42,9 +42,11 @@ The integration tests cover these provider contracts.
 | Krasna Polyana | Current WordPress notices use their public links. The July 2026 cutover keeps earlier Joomla records under their original identifiers. |
 | Sensor.Community | The adapter supplies locality bounds and a read-only window of stored sensor readings. The package calculates air-quality alerts. Obo persists the historical grid-cell identifiers and native GeoJSON. |
 
-Toplo uses `@oboapp/source-toplo-bg@0.2.0`. Raw-record URLs identify incidents,
+Toplo uses `@oboapp/source-toplo-bg@0.2.1`. Raw-record URLs identify incidents,
 while empty public detail links prevent navigation to invented detail pages.
-Its restricted compatibility profile preserves historical empty titles and
+New messages lead with the incident type, affected area and available
+restoration time. Their Markdown details preserve separate address lines.
+The adapter's compatibility profile preserves historical empty titles and
 malformed publication-date strings while validating content and geometry. Its
 preview validates candidates without database initialization; preview counts
 describe items that would be saved.

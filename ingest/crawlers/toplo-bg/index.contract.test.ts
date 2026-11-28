@@ -210,13 +210,13 @@ describe("Toplo packaged crawl contract", () => {
     });
   });
 
-  it("preserves an empty provider name", async () => {
+  it("uses the incident type when the provider omits the area", async () => {
     fetchListing.mockResolvedValue(new Response(toploHtml().replace('"Name":"Ремонт"', '"Name":""')));
 
     await crawl();
 
     expect(store.records.get(documentId)).toMatchObject({
-      title: "",
+      title: "Ремонт",
       message: expect.stringContaining("ул. Тест"),
       markdownText: expect.stringContaining("ул. Тест"),
     });

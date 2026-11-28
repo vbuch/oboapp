@@ -61,7 +61,10 @@ endpoint.
 
 ## Packaged Source Integration
 
-The existing job uses `@oboapp/source-toplo-bg@0.2.0` through `runSource`.
+The existing job uses `@oboapp/source-toplo-bg@0.2.1` through `runSource`.
+The package puts the incident type, affected area and available restoration
+time at the start of the push preview. It sends a separate Markdown version
+with labelled dates and street addresses for the detail view.
 The published package exposes the optional `onListing` observer in both ESM and
 CommonJS builds. The observer receives the HTML and UTC check time from the
 package's single HTTP request, before geometry parsing. Obo's observer validates
