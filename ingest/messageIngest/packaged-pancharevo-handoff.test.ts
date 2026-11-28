@@ -73,6 +73,7 @@ beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
   vi.setSystemTime(contractDate);
   vi.stubEnv("LOCALITY", "bg.sofia");
+  vi.stubEnv("CRAWLER_PROXY_URL", "");
   store = createSourceStore();
   browser = createBrowserMock();
   identifiers = [identifier];
@@ -192,15 +193,26 @@ describe("published Pancharevo RSS package handoff", () => {
     expect(store.sources.setOne).not.toHaveBeenCalled();
   });
 
-  it.each([403, 503])("propagates an HTTP %s feed failure without opening Chromium or persisting records", async (status) => {
-    fetchFeed.mockResolvedValueOnce(new Response("Unavailable", { status }));
+  it.each([[403, 1], [503, 2]])("fails a persistent HTTP %i feed response after %i attempts", async (status, attempts) => {
+    fetchFeed.mockImplementation(async () => new Response("Unavailable", { status }));
 
     await expect(scan()).rejects.toThrow(String(status));
 
+    expect(fetchFeed).toHaveBeenCalledTimes(attempts);
     expect(chromium.launch).not.toHaveBeenCalled();
     expect(store.client.createOne).not.toHaveBeenCalled();
     expect(store.sources.setOne).not.toHaveBeenCalled();
     expect(store.records.size).toBe(0);
+  });
+
+  it("recovers from a transient RSS failure within the scan and saves the article once", async () => {
+    fetchFeed.mockResolvedValueOnce(new Response("Unavailable", { status: 503 }));
+
+    await scan();
+
+    expect(fetchFeed).toHaveBeenCalledTimes(2);
+    expect(store.client.createOne).toHaveBeenCalledOnce();
+    expect(store.records.get(itemId)?.message).toBe(message);
   });
 
   it("retries a denied feed on the next scan without creating incomplete records", async () => {

@@ -73,13 +73,13 @@
     "@oboapp/source-inspectorat-so-org": "0.1.0",
     "@oboapp/source-krasna-polyana-org": "0.1.0",
     "@oboapp/source-lozenets-sofia-bg": "0.2.0",
-    "@oboapp/source-mladost-bg": "0.1.1",
+    "@oboapp/source-mladost-bg": "0.2.0",
     "@oboapp/source-nadezhda-org": "0.1.0",
     "@oboapp/source-nimh-severe-weather": "0.1.1",
     "@oboapp/source-raioniskar-bg": "0.1.0",
     "@oboapp/source-rayon-ilinden-bg": "0.1.0",
     "@oboapp/source-rayon-oborishte-bg": "0.1.1",
-    "@oboapp/source-rayon-pancharevo-bg": "0.1.1",
+    "@oboapp/source-rayon-pancharevo-bg": "0.2.0",
     "@oboapp/source-sdk": "0.2.0",
     "@oboapp/source-sdvr-mvr-bg": "0.1.0",
     "@oboapp/source-sensor-community": "0.1.0",
@@ -106,6 +106,7 @@
     "playwright": "1.61.1",
     "pngjs": "^7.0.0",
     "proj4": "^2.20.2",
+    "undici": "6.29.1",
     "zod": "^4.3.6"
   },
   "devDependencies": {

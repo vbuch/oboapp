@@ -2,14 +2,21 @@
 
 import dotenv from "dotenv";
 import { resolve } from "node:path";
-import { createSource } from "@oboapp/source-mladost-bg";
+import { createSource, createSourceWithDependencies } from "@oboapp/source-mladost-bg";
 import { metadata } from "@oboapp/source-mladost-bg/metadata";
 import { createSourceCrawler } from "@/sources/create-source-crawler";
+import { getCrawlerProxyTransport } from "@/sources/crawler-proxy";
 import { logger } from "@/lib/logger";
 
 dotenv.config({ path: resolve(process.cwd(), ".env.local") });
 
-export const crawl = createSourceCrawler(metadata, createSource);
+export const crawl = createSourceCrawler(metadata, (context) => {
+  const transport = getCrawlerProxyTransport();
+  if (transport) {
+    return createSourceWithDependencies(transport);
+  }
+  return createSource(context);
+});
 
 if (require.main === module) {
   crawl().catch((error) => {
