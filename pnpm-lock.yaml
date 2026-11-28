@@ -186,8 +186,8 @@ importers:
         specifier: 0.2.0
         version: 0.2.0
       '@oboapp/source-mladost-bg':
-        specifier: 0.1.1
-        version: 0.1.1
+        specifier: 0.2.0
+        version: 0.2.0
       '@oboapp/source-nadezhda-org':
         specifier: 0.1.0
         version: 0.1.0
@@ -204,8 +204,8 @@ importers:
         specifier: 0.1.1
         version: 0.1.1
       '@oboapp/source-rayon-pancharevo-bg':
-        specifier: 0.1.1
-        version: 0.1.1
+        specifier: 0.2.0
+        version: 0.2.0
       '@oboapp/source-sdk':
         specifier: 0.2.0
         version: 0.2.0
@@ -284,6 +284,9 @@ importers:
       proj4:
         specifier: ^2.20.2
         version: 2.23.0
+      undici:
+        specifier: 6.29.1
+        version: 6.29.1
       zod:
         specifier: ^4.3.6
         version: 4.6.7
@@ -3038,8 +3041,8 @@ packages:
     resolution: {integrity: sha512-6ym7LYYtlwtp50Z/qaM5NvNb+00+CHz3twI7OF/FHK3I/peoeYgz145EWPcSBxLyeP2qvYx0uM3trz+iCN/VSg==}
     engines: {node: '>=20.3'}
 
-  '@oboapp/source-mladost-bg@0.1.1':
-    resolution: {integrity: sha512-ZjHjfAb61822AEBTGuXhOy1HGgYMEdXnX7b0wpSZaUsYkgVku/NpoBe+SxMaHUX7egksCIF4Ssiohy+0TmBZ8w==}
+  '@oboapp/source-mladost-bg@0.2.0':
+    resolution: {integrity: sha512-6zUsCAtLt6YOpwBppJmLbBKIK0R4t2ROms1v3uJYFd2bDZYKzFrcFvp6gf45dE9Kfj6pmJhMModfiRLVc5l3kQ==}
     engines: {node: '>=20.3'}
 
   '@oboapp/source-nadezhda-org@0.1.0':
@@ -3062,8 +3065,8 @@ packages:
     resolution: {integrity: sha512-tjh/lvRJWY70vjLNBbPrAIAhf8/I1t9IodQFc5iQ6Zs1Lv+WPC5V0ECSKUXUN1+h4vi5d0w+AIUDpH1VygyAFA==}
     engines: {node: '>=20.3'}
 
-  '@oboapp/source-rayon-pancharevo-bg@0.1.1':
-    resolution: {integrity: sha512-QwqeOrI3v8yxOJETjzPn40ljc5J4g/7HNoynHUPWc/emmhXHSjuGf183mUMmwqbshyW1Wdwj3jYj1+677gcqzA==}
+  '@oboapp/source-rayon-pancharevo-bg@0.2.0':
+    resolution: {integrity: sha512-IpXqF3rAkMChgLlNSYdVhlhGXdZgk6CDrBeOQNzBy1QfRJVzL5mprdB95kRI7IW/lrC+J64SL23zTaMzWhNgcQ==}
     engines: {node: '>=20.3'}
 
   '@oboapp/source-sdk@0.1.1':
@@ -3132,10 +3135,6 @@ packages:
 
   '@oboapp/source-web-utils@0.3.0':
     resolution: {integrity: sha512-UgCCDr/xg5Z9qNK0Snh4w9VBEn/PqoO9ai/xJbi++iG4dkGZwdz/LhKUmm3rdOcD4NE0JinNGSaf0wO/FTLQnw==}
-    engines: {node: '>=20.3'}
-
-  '@oboapp/source-web-utils@0.3.1':
-    resolution: {integrity: sha512-JFnAiw2cp+hYbTC0UShe1c2xjctL8nJAO3cSIn40GS3VZppJaWrjwBrnCtwEGaEPDNNi6e2hhllC9l/b3dD6dg==}
     engines: {node: '>=20.3'}
 
   '@oboapp/source-web-utils@0.4.0':
@@ -13880,10 +13879,10 @@ snapshots:
       '@oboapp/source-sdk': 0.1.1
       '@oboapp/source-web-utils': 0.5.0
 
-  '@oboapp/source-mladost-bg@0.1.1':
+  '@oboapp/source-mladost-bg@0.2.0':
     dependencies:
       '@oboapp/source-sdk': 0.1.1
-      '@oboapp/source-web-utils': 0.3.1
+      '@oboapp/source-web-utils': 0.5.0
 
   '@oboapp/source-nadezhda-org@0.1.0':
     dependencies:
@@ -13913,10 +13912,10 @@ snapshots:
       playwright: 1.61.1
       turndown: 7.2.2
 
-  '@oboapp/source-rayon-pancharevo-bg@0.1.1':
+  '@oboapp/source-rayon-pancharevo-bg@0.2.0':
     dependencies:
       '@oboapp/source-sdk': 0.1.1
-      '@oboapp/source-web-utils': 0.4.0
+      '@oboapp/source-web-utils': 0.5.0
 
   '@oboapp/source-sdk@0.1.1': {}
 
@@ -14002,13 +14001,6 @@ snapshots:
       turndown: 7.2.2
 
   '@oboapp/source-web-utils@0.3.0':
-    dependencies:
-      '@oboapp/source-sdk': 0.1.1
-      html-entities: 2.6.0
-      playwright: 1.61.1
-      turndown: 7.2.2
-
-  '@oboapp/source-web-utils@0.3.1':
     dependencies:
       '@oboapp/source-sdk': 0.1.1
       html-entities: 2.6.0

@@ -29,7 +29,7 @@ graph LR
 
 Each collection command loads the selected source entrypoint. Its package discovers candidates and supplies new content. Obo's runner checks historical identifiers, validates content and saves complete records through `@oboapp/db`. [Source packages and deployment](../docs/features/source-packages.md)
 
-Pancharevo pins `@oboapp/source-rayon-pancharevo-bg@0.1.1` for the provider's planned-repairs RSS feed and article pages. See its [package notes](../docs/features/source-packages.md#pancharevo) for historical identifier compatibility and the open provider-access issue.
+Mladost and Pancharevo use their published `0.2.0` packages and connect directly by default. A deployment can supply a private proxy for Mladost's listing, Pancharevo's planned-repairs RSS feed and both districts' article pages. [District package notes](../docs/features/source-packages.md#mladost-and-pancharevo) · [Proxy setup](terraform/README.md#optional-proxy-for-mladost-and-pancharevo)
 
 The `crawl` and `pipeline` commands share a [runtime registry](sources/registry.ts) derived from `SOURCES` in `shared/src/sources.ts`. Help lists selected sources, and `crawl --source` rejects unselected IDs even when their implementation directories exist. `pipeline --all` runs all selected sources; `pipeline --emergent` runs selected sources marked `emergent: true`.
 

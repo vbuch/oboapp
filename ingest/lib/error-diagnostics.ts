@@ -7,6 +7,7 @@ const NETWORK_FIELDS = ["code", "errno", "syscall"];
 /** Keep provider paths useful while removing URL credentials and private parameters. */
 export function sanitizeDiagnosticText(text: string): string {
   return text
+    .replace(/--proxy-server=\S+/g, "--proxy-server=[redacted]")
     .replace(/https?:\/\/[^\s<>"']+/gi, (value) => {
       try {
         const suffix = value.endsWith(")") ? ")" : "";

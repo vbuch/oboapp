@@ -113,6 +113,17 @@ variable "sentry_dsn_secret_id" {
   default     = ""
 }
 
+variable "crawler_proxy_secret_id" {
+  description = "ID of the Secret Manager secret holding the proxy URL for the Mladost and Pancharevo crawlers. Leave empty for direct connections."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = var.crawler_proxy_secret_id == "" || can(regex("^[A-Za-z0-9_-]{1,255}$", var.crawler_proxy_secret_id))
+    error_message = "Enter a Secret Manager secret ID or leave the value empty."
+  }
+}
+
 variable "interest_coverage_jitter_secret_id" {
   description = "Existing Secret Manager secret containing a stable random key (at least 32 bytes) for interest-map offsets. Required when the generic bucket is enabled."
   type        = string

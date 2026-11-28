@@ -126,6 +126,8 @@ jobs:
             -backend-config="prefix=$TF_STATE_PREFIX"
 
       - name: Terraform Plan
+        env:
+          TF_VAR_crawler_proxy_secret_id: ${{ vars.CRAWLER_PROXY_SECRET_ID }}
         run: |
           cd ingest/terraform
 
