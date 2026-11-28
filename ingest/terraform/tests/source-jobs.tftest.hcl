@@ -12,6 +12,14 @@ run "sofia_instance_defaults_preserve_selected_sources_and_resources" {
   command = plan
 
   assert {
+    condition = alltrue([
+      for job in google_cloud_run_v2_job.crawlers :
+      !contains(one(one(job.template).template).containers[0].env[*].name, "CRAWLER_PROXY_URL")
+    ])
+    error_message = "Crawlers must run without a proxy secret by default."
+  }
+
+  assert {
     condition = {
       for name, job in local.crawlers : name => job.source
       } == {
@@ -66,6 +74,34 @@ run "sofia_instance_defaults_preserve_selected_sources_and_resources" {
       yamldecode(google_workflows_workflow.pipeline_all.source_contents).main.steps[0].init.assign[2].crawlers
     ) == toset(keys(local.crawlers))
     error_message = "The regular workflow must contain the complete Sofia source selection."
+  }
+}
+
+run "private_proxy_only_reaches_selected_district_crawlers" {
+  command = plan
+
+  variables {
+    crawler_proxy_secret_id = "test-crawler-proxy"
+  }
+
+  assert {
+    condition = alltrue(flatten([
+      for job in google_cloud_run_v2_job.crawlers : [
+        for env in one(one(job.template).template).containers[0].env :
+        one(one(env.value_source).secret_key_ref).secret == var.crawler_proxy_secret_id &&
+        one(one(env.value_source).secret_key_ref).version == "latest"
+        if env.name == "CRAWLER_PROXY_URL"
+      ]
+    ]))
+    error_message = "The proxy environment variable must reference the existing Secret Manager secret."
+  }
+
+  assert {
+    condition = toset([
+      for name, job in google_cloud_run_v2_job.crawlers : name
+      if contains(one(one(job.template).template).containers[0].env[*].name, "CRAWLER_PROXY_URL")
+    ]) == toset(["mladost", "rayon-pancharevo"])
+    error_message = "Only the Mladost and Pancharevo jobs should receive the proxy."
   }
 }
 

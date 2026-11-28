@@ -27,6 +27,10 @@ app_url            = "https://your-domain.com"
 # Then add the value:      gcloud secrets versions add sentry-dsn --data-file=<(echo -n "https://...@sentry.io/...")
 # sentry_dsn_secret_id = "sentry-dsn"
 
+# Store the private proxy URL in Secret Manager and set its ID here to enable
+# proxy access for the Mladost and Pancharevo crawlers.
+# crawler_proxy_secret_id = "crawler-proxy"
+
 # Customize schedules (cron format: minute hour day month weekday)
 # Examples:
 #   "0 6 * * *"   - Daily at 6:00 AM
