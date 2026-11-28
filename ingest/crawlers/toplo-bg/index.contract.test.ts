@@ -41,10 +41,20 @@ afterEach(() => {
 describe("Toplo packaged crawl contract", () => {
   it("saves incidents and pressure zones from the same listing", async () => {
     const listing = [
-      { id: "accident", type: 0, name: "Авария" },
-      { id: "repair", type: 1, name: "Ремонт" },
-      { id: "disrupted", type: 2, name: "Част от Младост 1" },
-      { id: "no-heat", type: 3, name: "Част от Младост 2" },
+      { id: "accident", type: 0, name: "Авария", title: "Авария" },
+      { id: "repair", type: 1, name: "Ремонт", title: "Ремонт" },
+      {
+        id: "disrupted",
+        type: 2,
+        name: "Част от Младост 1",
+        title: "Прекъсване в Част от Младост 1",
+      },
+      {
+        id: "no-heat",
+        type: 3,
+        name: "Част от Младост 2",
+        title: "Прекъсване в Част от Младост 2",
+      },
     ];
     fetchListing.mockResolvedValue(new Response(toploHtml(listing)));
 
@@ -60,12 +70,12 @@ describe("Toplo packaged crawl contract", () => {
       ],
     }]);
     expect(store.records.size).toBe(4);
-    for (const { id, name } of listing) {
+    for (const { id, title } of listing) {
       expect(store.client.createOne).toHaveBeenCalledWith(
         "sources",
         expect.objectContaining({
           url: `https://toplo.bg/incidents/${id}`,
-          title: name,
+          title,
           categories: ["heating"],
           processed: false,
         }),
@@ -261,13 +271,13 @@ describe("Toplo packaged crawl contract", () => {
     });
   });
 
-  it("preserves an empty provider name", async () => {
+  it("uses the incident type when the provider omits the area", async () => {
     fetchListing.mockResolvedValue(new Response(toploHtml().replace('"Name":"Ремонт"', '"Name":""')));
 
     await crawl();
 
     expect(store.records.get(documentId)).toMatchObject({
-      title: "",
+      title: "Ремонт",
       message: expect.stringContaining("ул. Тест"),
       markdownText: expect.stringContaining("ул. Тест"),
     });

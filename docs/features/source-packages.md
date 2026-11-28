@@ -42,9 +42,11 @@ The integration tests cover these provider contracts.
 | Krasna Polyana | Current WordPress notices use their public links. The July 2026 cutover keeps earlier Joomla records under their original identifiers. |
 | Sensor.Community | The adapter supplies locality bounds and a read-only window of stored sensor readings. The package calculates air-quality alerts. Obo persists the historical grid-cell identifiers and native GeoJSON. |
 
-Toplo uses `@oboapp/source-toplo-bg@0.2.0`. Raw-record URLs identify incidents,
+Toplo uses `@oboapp/source-toplo-bg@0.2.1`. Raw-record URLs identify incidents,
 while empty public detail links prevent navigation to invented detail pages.
-Its restricted compatibility profile preserves historical empty titles and
+New messages lead with the incident type, affected area and available
+restoration time. Their Markdown details preserve separate address lines.
+The adapter's compatibility profile preserves historical empty titles and
 malformed publication-date strings while validating content and geometry. Its
 preview validates candidates without database initialization; preview counts
 describe items that would be saved.
@@ -61,13 +63,15 @@ ERM Zapad uses `@oboapp/source-erm-zapad@0.1.0` for HTTP municipality discovery 
 
 ERM content preserves the original first pin's text and dates and valid center points from incidents with mixed geometry. Optional fields stay absent when the provider omits them. Dates use the process host's local timezone. Obo repairs swapped coordinates during validation and retains historical base64/MD5 lookups. The adapter fails the job when every discovered incident fails to process; empty scans succeed. Package-to-ingestion tests cover complete raw records, preservation of existing records, failures and retries. This fork keeps the existing thirty-minute emergent job.
 
-NIMH uses `@oboapp/source-nimh-severe-weather@0.1.1` with SDK 0.2.0. Chromium
+NIMH uses `@oboapp/source-nimh-severe-weather@0.1.2` with SDK 0.2.0. Chromium
 waits for `domcontentloaded` before reading the server-rendered warning text and
 tables, so discovery can finish while background requests remain active.
 Discovery keeps complete warning data in the source instance, and fetching
 returns that cached content for the historical synthetic identifier. The package
-preserves browser-serialized warning hashes, city-wide scope, empty GeoJSON and
-fixed `+02:00` forecast timespans. The adapter fails the job when every new
+uses the Sofia municipal warning for the forecast date and omits a conflicting
+regional all-clear. It preserves the November 12 wind warning identifier,
+city-wide scope, empty GeoJSON and fixed `+02:00` forecast timespans.
+The adapter fails the job when every new
 warning fails to process. Warning-free scans succeed. Provider parsing tests live
 in the sources repository; Obo tests the published package through persistence
 and ingestion.
