@@ -176,16 +176,33 @@ With the ingest environment configured, `pnpm --dir ingest crawl --source <sourc
 
 In the final Sofia rollout, Sofia BG, Sofia Capital of Sport and Krasna Polyana completed production scans. Serdika's connection to the district site failed and is tracked separately. The four production adapters and the upstream demo's Sensor.Community adapter use published `0.1.0` releases. [Migration record](https://github.com/oboapp/oboapp/issues/586) · [Fork deployment](https://github.com/vbuch/oboapp/pull/81) · [Serdika access](https://github.com/oboapp/oboapp/issues/711)
 
+### Mladost and Pancharevo
+
+The fork pins both district packages to `0.2.0`. Each npm archive matched its GitHub release byte for byte. We also verified the registry SHA-512 digest, README and source repository metadata against each archive.
+
+| Published package | Verified GitHub archive size | Release evidence |
+| --- | ---: | --- |
+| [`@oboapp/source-mladost-bg@0.2.0`](https://www.npmjs.com/package/@oboapp/source-mladost-bg/v/0.2.0) | 4,622 bytes | [Release and checksum](https://github.com/oboapp/sources/releases/tag/source-mladost-bg-v0.2.0) |
+| [`@oboapp/source-rayon-pancharevo-bg@0.2.0`](https://www.npmjs.com/package/@oboapp/source-rayon-pancharevo-bg/v/0.2.0) | 7,734 bytes | [Release and checksum](https://github.com/oboapp/sources/releases/tag/source-rayon-pancharevo-bg-v0.2.0) |
+
+With `CRAWLER_PROXY_URL` unset or blank, each adapter uses the package's direct `createSource` factory. When configured, the adapters supply a proxy to Chromium for Mladost's listing and both districts' articles. Pancharevo also uses it to read its RSS feed. [Downstream proxy configuration](../../ingest/terraform/README.md#optional-proxy-for-mladost-and-pancharevo)
+
+### Mladost
+
+Unsuccessful HTTP responses fail the listing or article request. Recovery from the recorded Cloud Run failures still needs a production scan that reads current notices and skips previously collected identifiers. [Provider access](https://github.com/oboapp/oboapp/issues/677) · [Production verification](https://github.com/oboapp/oboapp/issues/673)
+
 ### Pancharevo
 
-Pancharevo uses [`@oboapp/source-rayon-pancharevo-bg@0.1.1`](https://www.npmjs.com/package/@oboapp/source-rayon-pancharevo-bg/v/0.1.1), prepared in [sources#39](https://github.com/oboapp/sources/pull/39). Release verification matched the published npm archive to the inspected [GitHub release assets](https://github.com/oboapp/sources/releases/tag/source-rayon-pancharevo-bg-v0.1.1) and checked the registry README and repository metadata.
+Version `0.1.1` restored RSS discovery after the provider changed its website. [Provider compatibility repair](https://github.com/oboapp/sources/pull/39)
 
-Discovery reads the first page of the [planned-repairs RSS feed](https://www.pancharevo.org/gradska-i-okolna-sreda/planovi-remonti?format=feed&type=rss) advertised by the [current listing](https://www.pancharevo.org/gradska-i-okolna-sreda/planovi-remonti). It preserves literal article URLs and title-based Bulgarian event-date filtering. Current articles use `.article-body` content and the authoritative `time[datetime]` publication timestamp. Historical Joomla articles keep their content extraction and date fallbacks. Feed and article attempts keep two-second pacing.
+Discovery reads the first page of the planned-repairs RSS feed advertised by the listing. It preserves literal article URLs and title-based Bulgarian event-date filtering. Current articles use `.article-body` content and the `time[datetime]` publication timestamp. Historical Joomla articles keep their content extraction and date fallbacks. Feed and article attempts keep two-second pacing. [Provider listing](https://www.pancharevo.org/gradska-i-okolna-sreda/planovi-remonti) · [Advertised RSS feed](https://www.pancharevo.org/gradska-i-okolna-sreda/planovi-remonti?format=feed&type=rss)
 
-Feed failures fail discovery before saving records. The recorded Cloud Run HTTP 403 responses remain open in [#687](https://github.com/oboapp/oboapp/issues/687). Supported provider access and a healthy production discovery and deduplication scan are still required. Provider changes to historical paths and numeric IDs also require a deduplication review before collection resumes. Preserve source ID `rayon-pancharevo-bg`, locality `bg.sofia` and create-only persistence. Keep historical backfill separate.
+Direct and proxied RSS reads follow the `source-web-utils@0.5.0` retry policy. A transient failure can trigger one retry after at least two seconds. A valid `Retry-After` can extend the wait. Both attempts, the wait and the response body share a 30-second limit. HTTP 403 fails discovery immediately. [RSS retry policy](https://github.com/oboapp/sources/blob/source-web-utils-v0.5.0/packages/source-web-utils/README.md#rss-retries-and-diagnostics)
+
+Recovery from the recorded Cloud Run HTTP 403 responses still needs a successful production scan through a provider-supported route. Before resuming collection, review historical changes to article paths and numeric IDs. Confirm that the scan skips previously collected notices. Preserve source ID `rayon-pancharevo-bg`, locality `bg.sofia` and create-only persistence. Handle any historical backfill separately. [Pancharevo recovery and historical deduplication](https://github.com/oboapp/oboapp/issues/687)
 
 ### Other sources
 
-Mladost's package reports unsuccessful HTTP navigation as a failure. Provider access from Cloud Run remains blocked in [#677](https://github.com/oboapp/oboapp/issues/677); production recovery is tracked in [#673](https://github.com/oboapp/oboapp/issues/673). Krasna Polyana's provider change and production verification are documented in [#675](https://github.com/oboapp/oboapp/issues/675).
+Krasna Polyana's provider change and production verification are documented in [#675](https://github.com/oboapp/oboapp/issues/675).
 
 Obo tests the package-to-ingestion contract. The sources repository owns provider implementation tests, source-mapped coverage and its own Sonar analysis. [#663](https://github.com/oboapp/oboapp/issues/663) records the verified quality-gate setup for extracted code.
