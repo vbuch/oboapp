@@ -148,14 +148,14 @@ describe("Toplo package handoff", () => {
 
     expect(messages.size).toBe(1);
     const [messageId] = messages.keys();
-    expect(messages.get(messageId)).toMatchObject({
+    expect(messages.get(messageId!)).toMatchObject({
       text: expect.stringContaining("Авария в Оборище."),
       markdownText: expect.stringContaining("**Очаквано възстановяване:** 13 юли 2026 г., 14:05"),
       sourceDocumentId: itemId,
       aiProcessed: false,
       finalizedAt: contractDate,
     });
-    await deliver(messageId);
+    await deliver(messageId!);
 
     expect(send).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
       token: "test-token",

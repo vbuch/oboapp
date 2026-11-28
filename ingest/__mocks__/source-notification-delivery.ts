@@ -1,6 +1,6 @@
 import { vi } from "vitest";
-import type { OboDb } from "@oboapp/db";
 import type { Messaging } from "firebase-admin/messaging";
+import type { OboDb } from "@oboapp/db";
 import { processNotificationWork } from "@/notifications/match-and-notify";
 import { createSourceStore } from "./source-contract";
 
@@ -8,26 +8,23 @@ import { createSourceStore } from "./source-contract";
 export function prepareSourceNotificationDelivery(store: ReturnType<typeof createSourceStore>) {
   const savedMessages = createSourceStore();
   const findUnnotified = vi.fn();
+  const updateMatch = vi.fn();
   const send = vi.fn<Messaging["send"]>().mockResolvedValue("test-delivery");
   const db = Object.assign(store.db, {
     messages: {
       ...savedMessages.sources,
-      findByIds: vi.fn<OboDb["messages"]["findByIds"]>(async (ids) => {
-        const documents = [];
-        for (const id of new Set(ids)) {
-          const message = savedMessages.records.get(id);
-          if (message) {
-            documents.push({ ...message, _id: id });
-          }
-        }
-        return documents;
-      }),
       createOne: (id: string, data: Record<string, unknown>) => {
         return savedMessages.sources.setOne(id, data);
       },
+      findByIds: vi.fn<OboDb["messages"]["findByIds"]>(async (ids) => {
+        return [...new Set(ids)].flatMap((id) => {
+          const message = savedMessages.records.get(id);
+          return message ? [{ ...message, _id: id }] : [];
+        });
+      }),
       findMany: vi.fn().mockResolvedValue([]),
     },
-    notificationMatches: { findUnnotified, updateOne: vi.fn() },
+    notificationMatches: { findUnnotified, updateOne: updateMatch },
     notificationSubscriptions: {
       findByUserId: vi.fn().mockResolvedValue([
         { _id: "device", userId: "resident", token: "test-token" },
@@ -47,5 +44,5 @@ export function prepareSourceNotificationDelivery(store: ReturnType<typeof creat
     await processNotificationWork(db, { send } as unknown as Messaging);
   }
 
-  return { messages: savedMessages.records, deliver, send };
+  return { messages: savedMessages.records, deliver, send, updateMatch };
 }
