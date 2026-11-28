@@ -19,6 +19,6 @@
       "zod": ["./node_modules/zod"]
     }
   },
-  "include": ["**/*.ts", "**/*.mts"],
+  "include": ["**/*.ts", "**/*.mts", "sources/crawler-proxy-feed.mjs"],
   "exclude": ["node_modules", "dist"]
 }
