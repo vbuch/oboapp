@@ -188,6 +188,17 @@ All variables are defined in `variables.tf`. Override them in `terraform.tfvars`
 | `gcs_generic_bucket`        | GCS bucket for file storage (optional) | `""`                  |
 | `schedules.source_daily_counts` | Daily source-count rollup in Europe/Sofia | `"0 23 * * *"` |
 | `sentry_dsn_secret_id`      | Secret Manager ID for Sentry DSN       | `""`                  |
+| `crawler_proxy_secret_id`   | Secret Manager ID for the district proxy | `""` (direct access) |
+
+### Optional proxy for Mladost and Pancharevo
+
+Both crawlers connect directly by default. An instance can enable a private HTTP or HTTPS proxy for these jobs.
+
+1. Create a secret such as `crawler-proxy` in the deployment project's Google Cloud Secret Manager. Store the complete proxy URL in its value. Percent-encode reserved characters in usernames and passwords.
+2. For GitHub Actions, set the downstream repository variable `CRAWLER_PROXY_SECRET_ID` to the secret name. For a manual Terraform deployment, set `crawler_proxy_secret_id = "crawler-proxy"` in the instance's `terraform.tfvars`.
+3. Deploy the ingest image and apply Terraform. Cloud Run supplies the latest secret version as `CRAWLER_PROXY_URL` only to the selected Mladost and Pancharevo jobs. For a local run, set the same environment variable in the ignored `ingest/.env.local`.
+
+To rotate the endpoint or credentials, add a version to the same secret. To return to direct access, clear the secret ID and apply Terraform again. After enabling a provider-supported route, compare the scan results with the current notices and confirm that a second scan skips known identifiers. [Mladost verification](https://github.com/oboapp/oboapp/issues/677) · [Pancharevo verification](https://github.com/oboapp/oboapp/issues/687)
 
 ### Modifying Schedules
 

@@ -342,6 +342,22 @@ resource "google_cloud_run_v2_job" "crawlers" {
         }
 
         dynamic "env" {
+          for_each = (
+            var.crawler_proxy_secret_id != "" &&
+            contains(["mladost-bg", "rayon-pancharevo-bg"], each.value.source)
+          ) ? [var.crawler_proxy_secret_id] : []
+          content {
+            name = "CRAWLER_PROXY_URL"
+            value_source {
+              secret_key_ref {
+                secret  = env.value
+                version = "latest"
+              }
+            }
+          }
+        }
+
+        dynamic "env" {
           for_each = local.sentry_env_secret_ids
           content {
             name = "SENTRY_DSN"

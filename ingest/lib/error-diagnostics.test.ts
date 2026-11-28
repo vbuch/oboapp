@@ -64,6 +64,19 @@ describe("error diagnostics", () => {
     expect(sanitizeDiagnosticText(message)).toBe("Failed https://provider.example/feed");
   });
 
+  it("removes the proxy address from Chromium crash logs in messages and stacks", () => {
+    const error = new Error([
+      "page.goto: Target closed while reading https://district.example/notices",
+      "Browser logs:",
+      "<launching> chromium --proxy-server=http://proxy.invalid:8080 --headless",
+    ].join("\n"));
+
+    const sanitized = sanitizeError(error);
+    expect(sanitized.message).toContain("https://district.example/notices");
+    expect(sanitized.message).toContain("--proxy-server=[redacted] --headless");
+    expect(sanitized.stack).not.toContain("proxy.invalid");
+  });
+
   it("preserves stack frame punctuation after a private URL", () => {
     const stack = "at request (https://user:password@provider.example/feed?token=private#person)";
 
