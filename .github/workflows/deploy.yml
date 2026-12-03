@@ -28,7 +28,13 @@ env:
 jobs:
   build-and-deploy:
     name: Build and Deploy to GCP
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    concurrency:
+      group: gcp-production
+      cancel-in-progress: false
+    env:
+      IMAGE_TAG: ${{ github.sha }}
 
     permissions:
       contents: read
@@ -50,14 +56,23 @@ jobs:
       - name: Configure Docker for Artifact Registry
         run: gcloud auth configure-docker europe-west1-docker.pkg.dev
 
-      - name: Build and push Docker image
-        id: build
+      - name: Check image for this commit
+        id: image
+        shell: bash
         run: |
-          set -e  # Exit on error
-          IMAGE_TAG="latest"
-          REGISTRY_URL="europe-west1-docker.pkg.dev/$PROJECT_ID/$ARTIFACT_REGISTRY_REPO_ID"
+          IMAGE_PATH="$REGION-docker.pkg.dev/$PROJECT_ID/$ARTIFACT_REGISTRY_REPO_ID/$IMAGE_NAME"
+          EXISTING_TAGS=$(gcloud artifacts docker tags list "$IMAGE_PATH" --format='value(tag.basename())')
+          if grep -Fxq -- "$IMAGE_TAG" <<< "$EXISTING_TAGS"; then
+            echo "Reusing $IMAGE_PATH:$IMAGE_TAG"
+            echo 'exists=true' >> "$GITHUB_OUTPUT"
+          else
+            echo 'exists=false' >> "$GITHUB_OUTPUT"
+          fi
 
-          # Build and push with latest tag
+      - name: Build and push Docker image
+        if: steps.image.outputs.exists == 'false'
+        run: |
+          REGISTRY_URL="$REGION-docker.pkg.dev/$PROJECT_ID/$ARTIFACT_REGISTRY_REPO_ID"
           echo "========================================="
           echo "Building image for commit: $GITHUB_SHA"
           echo "Image tag: $IMAGE_TAG"
@@ -95,9 +110,6 @@ jobs:
           echo "✅ Image built and tagged as $IMAGE_TAG"
           echo "========================================="
 
-          echo "IMAGE_TAG=$IMAGE_TAG" >> $GITHUB_ENV
-          echo "image_tag=$IMAGE_TAG" >> $GITHUB_OUTPUT
-
           # Wait for registry to fully propagate
           echo "Waiting for registry to propagate..."
           sleep 10
@@ -117,6 +129,7 @@ jobs:
         uses: hashicorp/setup-terraform@v3
         with:
           terraform_version: 1.11.4
+          terraform_wrapper: false
 
       - name: Terraform Init
         run: |
@@ -132,7 +145,7 @@ jobs:
           cd ingest/terraform
 
           echo "Using IMAGE_TAG: ${IMAGE_TAG}"
-          echo "Using image: europe-west1-docker.pkg.dev/$PROJECT_ID/oborishte-ingest/$IMAGE_NAME:${IMAGE_TAG}"
+          echo "Using image: $REGION-docker.pkg.dev/$PROJECT_ID/$ARTIFACT_REGISTRY_REPO_ID/$IMAGE_NAME:$IMAGE_TAG"
 
           # Write LOCALITIES (a JSON array string) to a tfvars.json file using jq.
           # Avoids shell-quoting issues with list variables passed via -var.
@@ -164,6 +177,20 @@ jobs:
             -var="artifact_registry_repo_id=$ARTIFACT_REGISTRY_REPO_ID" \
             -out=tfplan
 
+      - name: Check Terraform plan for deletions
+        working-directory: ingest/terraform
+        shell: bash
+        run: |
+          deletions=$(terraform show -json tfplan | jq -r '
+            .resource_changes[]?
+            | select(.change.actions | index("delete"))
+            | .address
+          ')
+          if [[ -n "$deletions" ]]; then
+            printf '%s\n' '::error::The Terraform plan deletes or replaces production resources.' "$deletions"
+            exit 1
+          fi
+
       - name: Terraform Apply
         run: |
           cd ingest/terraform
@@ -172,6 +199,6 @@ jobs:
       - name: Output deployment info
         run: |
           echo "✅ Deployment successful!"
-          echo "Image: europe-west1-docker.pkg.dev/$PROJECT_ID/oborishte-ingest/$IMAGE_NAME:latest"
+          echo "Image: $REGION-docker.pkg.dev/$PROJECT_ID/$ARTIFACT_REGISTRY_REPO_ID/$IMAGE_NAME:$IMAGE_TAG"
           echo "Region: $REGION"
           echo "Commit: $GITHUB_SHA"
