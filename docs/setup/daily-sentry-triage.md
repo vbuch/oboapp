@@ -99,7 +99,7 @@ The canonical prompt is
 
 Run `node --test .github/scripts/sentry-triage.test.mjs .github/scripts/sentry-investigation.test.mjs`
 for the collector, investigation, and publication boundary regressions. The
-workflow uses Node.js 20 and its built-in `fetch`, filesystem, crypto, process,
+workflow uses Node.js 24 and its built-in `fetch`, filesystem, crypto, process,
 and test APIs. Collection, investigation, and publication need no package
 installation.
 
