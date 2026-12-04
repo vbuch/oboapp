@@ -146,7 +146,7 @@ export class DualWriteAdapter implements DbClient {
     collection: string,
     id: string,
     tokenField: string,
-    expectedToken: string,
+    expectedToken: string | null,
     data: Record<string, unknown>,
   ): Promise<boolean> {
     validateConditionalUpdate(tokenField, expectedToken, data);
