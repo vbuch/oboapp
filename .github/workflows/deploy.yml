@@ -141,6 +141,7 @@ jobs:
       - name: Terraform Plan
         env:
           TF_VAR_crawler_proxy_secret_id: ${{ vars.CRAWLER_PROXY_SECRET_ID }}
+          TF_VAR_toplo_source_revisions: ${{ vars.TOPLO_SOURCE_REVISIONS || 'false' }}
         run: |
           cd ingest/terraform
 

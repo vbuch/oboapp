@@ -342,6 +342,14 @@ resource "google_cloud_run_v2_job" "crawlers" {
         }
 
         dynamic "env" {
+          for_each = var.toplo_source_revisions && each.value.source == "toplo-bg" ? [1] : []
+          content {
+            name  = "TOPLO_SOURCE_REVISIONS"
+            value = "true"
+          }
+        }
+
+        dynamic "env" {
           for_each = (
             var.crawler_proxy_secret_id != "" &&
             contains(["mladost-bg", "rayon-pancharevo-bg"], each.value.source)

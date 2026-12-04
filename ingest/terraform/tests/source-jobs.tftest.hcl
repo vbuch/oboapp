@@ -20,6 +20,14 @@ run "sofia_instance_defaults_preserve_selected_sources_and_resources" {
   }
 
   assert {
+    condition = alltrue([
+      for job in google_cloud_run_v2_job.crawlers :
+      !contains(one(one(job.template).template).containers[0].env[*].name, "TOPLO_SOURCE_REVISIONS")
+    ])
+    error_message = "The Toplo estimate revision pilot must be off by default."
+  }
+
+  assert {
     condition = {
       for name, job in local.crawlers : name => job.source
       } == {
@@ -102,6 +110,24 @@ run "private_proxy_only_reaches_selected_district_crawlers" {
       if contains(one(one(job.template).template).containers[0].env[*].name, "CRAWLER_PROXY_URL")
     ]) == toset(["mladost", "rayon-pancharevo"])
     error_message = "Only the Mladost and Pancharevo jobs should receive the proxy."
+  }
+}
+
+run "estimate_revision_pilot_only_enables_toplo" {
+  command = plan
+
+  variables {
+    toplo_source_revisions = true
+  }
+
+  assert {
+    condition = tolist(flatten([
+      for name, job in google_cloud_run_v2_job.crawlers : [
+        for env in one(one(job.template).template).containers[0].env :
+        "${name}=${env.value}" if env.name == "TOPLO_SOURCE_REVISIONS"
+      ]
+    ])) == tolist(["toplo=true"])
+    error_message = "Only the selected Toplo crawl job should receive TOPLO_SOURCE_REVISIONS=true."
   }
 }
 
