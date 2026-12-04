@@ -153,7 +153,8 @@ export interface DbClient {
 
   /**
    * Atomically compare a top-level string token and merge plain fields on a match.
-   * Missing documents/fields and stale tokens return false without writing.
+   * A null expected token matches an absent field on an existing document.
+   * Missing documents and stale tokens return false without writing.
    * Storage errors propagate. Callers must fail closed if this capability is absent;
    * never emulate it with a read followed by updateOne. Rotate the token on each claim.
    */
@@ -161,7 +162,7 @@ export interface DbClient {
     collection: string,
     id: string,
     tokenField: string,
-    expectedToken: string,
+    expectedToken: string | null,
     data: Record<string, unknown>,
   ): Promise<boolean>;
 

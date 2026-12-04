@@ -234,7 +234,7 @@ export class FirestoreAdapter implements DbClient {
     collection: string,
     id: string,
     tokenField: string,
-    expectedToken: string,
+    expectedToken: string | null,
     data: Record<string, unknown>,
   ): Promise<boolean> {
     validateConditionalUpdate(tokenField, expectedToken, data);
@@ -242,7 +242,8 @@ export class FirestoreAdapter implements DbClient {
     const transformed = transformForFirestoreWrite(collection, data);
     return this.db.runTransaction(async (tx) => {
       const snapshot = await tx.get(docRef);
-      if (!snapshot.exists || snapshot.data()?.[tokenField] !== expectedToken) {
+      const currentToken = snapshot.data()?.[tokenField];
+      if (!snapshot.exists || currentToken !== (expectedToken ?? undefined)) {
         return false;
       }
       tx.update(docRef, transformed);
