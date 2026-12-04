@@ -89,6 +89,28 @@ Keep the package observer and crawler contract tests when upgrading. They cover
 both module formats, one request per scan, verified zero, malformed listings,
 and snapshot persistence failures.
 
+## Sofia estimate revision pilot
+
+The pilot defaults to off. Use the [Sofia deployment toggle](../../terraform/README.md#toplo-estimate-revision-pilot)
+to enable or pause it on the scheduled Toplo crawl job.
+
+The first successful listing with the flag enabled establishes a baseline.
+Later changes are recorded in `sourceRevisions` and tracked in
+`sourceRevisionStates`. A verified estimate change updates the existing
+message and its one-message event using the package's plain text and Markdown.
+The pilot also supports notices saved in the older format. It preserves the
+original raw source record and sends no revision notification. When a change
+cannot be verified, the pilot keeps its evidence for review.
+
+Observe Sofia's scheduled crawls for two days before backporting the pilot.
+Use the Google Cloud logs for the `crawl-toplo` job to check for crawl or
+revision failures, and confirm fresh complete snapshots and the nightly count.
+When Toplo changes an eligible estimate, check that the revision state shows
+`lastOutcome: applied`, then open the linked message. The history table should
+show the old and new estimates as published by Toplo and capture times in Sofia
+time. If Toplo publishes no eligible change during the window, continue
+observing until a live projection can be verified.
+
 ## Nightly Daily Timeline
 
 The `source-daily-counts` Cloud Run job runs at 23:00 in `Europe/Sofia`, after
