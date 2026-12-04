@@ -31,6 +31,9 @@ app_url            = "https://your-domain.com"
 # proxy access for the Mladost and Pancharevo crawlers.
 # crawler_proxy_secret_id = "crawler-proxy"
 
+# Enable the Toplo estimate revision pilot in the selected Toplo crawl job.
+# toplo_source_revisions = true
+
 # Customize schedules (cron format: minute hour day month weekday)
 # Examples:
 #   "0 6 * * *"   - Daily at 6:00 AM

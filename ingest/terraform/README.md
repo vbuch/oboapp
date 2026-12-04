@@ -200,6 +200,21 @@ Both crawlers connect directly by default. An instance can enable a private HTTP
 
 To rotate the endpoint or credentials, add a version to the same secret. To return to direct access, clear the secret ID and apply Terraform again. After enabling a provider-supported route, compare the scan results with the current notices and confirm that a second scan skips known identifiers. [Mladost verification](https://github.com/oboapp/oboapp/issues/677) · [Pancharevo verification](https://github.com/oboapp/oboapp/issues/687)
 
+### Toplo estimate revision pilot
+
+The pilot defaults to off. To enable it in Sofia, set the fork's GitHub Actions
+repository variable `TOPLO_SOURCE_REVISIONS` to `true` and run **Deploy to GCP**
+on `main`. For a manual Terraform deployment, set `toplo_source_revisions = true`.
+Terraform sets the flag on the `crawl-toplo` job. The pilot requires a single
+database adapter and uses the existing crawl schedule.
+
+Check `crawl-toplo` executions and logs after deployment. In Firestore, check
+`sourceRevisionStates` for the latest observation and reconciliation outcome.
+For an applied change, compare the linked `sourceRevisions` records, message,
+event and the history table on the public message page. To switch the pilot off,
+clear the repository variable or set it to `false` and run **Deploy to GCP**
+again. Existing revisions and estimates stay recorded.
+
 ### Modifying Schedules
 
 Edit schedules in `variables.tf`:

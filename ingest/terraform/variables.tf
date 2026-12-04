@@ -124,6 +124,12 @@ variable "crawler_proxy_secret_id" {
   }
 }
 
+variable "toplo_source_revisions" {
+  description = "Enable estimate revisions for selected Toplo crawl jobs with a single database adapter."
+  type        = bool
+  default     = false
+}
+
 variable "interest_coverage_jitter_secret_id" {
   description = "Existing Secret Manager secret containing a stable random key (at least 32 bytes) for interest-map offsets. Required when the generic bucket is enabled."
   type        = string
