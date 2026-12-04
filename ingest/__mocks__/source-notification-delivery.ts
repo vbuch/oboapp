@@ -1,5 +1,6 @@
 import { vi } from "vitest";
 import type { Messaging } from "firebase-admin/messaging";
+import type { OboDb } from "@oboapp/db";
 import { processNotificationWork } from "@/notifications/match-and-notify";
 import { createSourceStore } from "./source-contract";
 
@@ -15,6 +16,12 @@ export function prepareSourceNotificationDelivery(store: ReturnType<typeof creat
       createOne: (id: string, data: Record<string, unknown>) => {
         return savedMessages.sources.setOne(id, data);
       },
+      findByIds: vi.fn<OboDb["messages"]["findByIds"]>(async (ids) => {
+        return [...new Set(ids)].flatMap((id) => {
+          const message = savedMessages.records.get(id);
+          return message ? [{ ...message, _id: id }] : [];
+        });
+      }),
       findMany: vi.fn().mockResolvedValue([]),
     },
     notificationMatches: { findUnnotified, updateOne: updateMatch },
