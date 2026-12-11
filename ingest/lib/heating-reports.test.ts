@@ -1,0 +1,101 @@
+import type { OboDb } from "@oboapp/db";
+import { describe, expect, it, vi } from "vitest";
+import { heatingReportSink, type HeatingReportInput } from "./heating-reports";
+
+const bulletin: HeatingReportInput = {
+  source: "sofia-heating-bulletin",
+  dataset: "bulletin-text",
+  itemKey: "2026-12-10",
+  reportDate: "2026-12-10",
+  sourceUrl: "https://docs.google.com/document/d/example/edit",
+  payload: { count: 716, breakdown: { planned: 25, pressure: 528 } },
+};
+
+function testDb() {
+  const versions = new Set<string>();
+  const records = new Map<string, Record<string, unknown>>();
+  const client = {
+    createOne: vi.fn(async (collection: string, data: Record<string, unknown>, id: string) => {
+      const key = collection + "/" + id;
+      if (records.has(key)) {
+        throw Object.assign(new Error("Already exists"), { code: 6 });
+      }
+      records.set(key, data);
+    }),
+    findOne: vi.fn(async (collection: string, id: string) => {
+      return records.get(collection + "/" + id) ?? null;
+    }),
+  };
+  const heatingReports = {
+    saveIfNew: vi.fn(async (report: { id: string }) => {
+      versions.add(report.id);
+    }),
+  };
+  const sink = heatingReportSink({ heatingReports, client } as unknown as OboDb);
+  return { sink, versions, records, client };
+}
+
+describe("heating report evidence", () => {
+  it("recognizes reordered fields, keeps corrections and never combines publishers", async () => {
+    const { sink, versions, records } = testDb();
+    await sink.save(bulletin);
+    await sink.save({ ...bulletin, payload: { breakdown: { pressure: 528, planned: 25 }, count: 716 } });
+    expect(versions.size).toBe(1);
+    await sink.save({ ...bulletin, payload: { count: 717 } });
+    await sink.save({ ...bulletin, source: "toplo-bg-news", dataset: "slides" });
+    expect(versions.size).toBe(3);
+    expect(records.size).toBe(0);
+  });
+
+  it("can finish a failed message handoff on retry without resetting a processed source", async () => {
+    const { sink, client, records, versions } = testDb();
+    const item = { ...bulletin, message: { title: "Repair", text: "Address and repair date", publishedOn: "2026-12-11" } };
+    client.createOne.mockRejectedValueOnce(new Error("unavailable"));
+    await expect(sink.save(item)).rejects.toThrow("unavailable");
+    expect(versions.size).toBe(1);
+    await sink.save(item);
+    const [raw] = records.values();
+    expect(raw).toMatchObject({
+      sourceType: bulletin.source,
+      deepLinkUrl: bulletin.sourceUrl,
+      locality: "bg.sofia",
+      processed: false,
+      datePublished: "2026-12-11",
+    });
+    raw.processed = true;
+    await sink.save(item);
+    expect(records.size).toBe(1);
+    expect(raw.processed).toBe(true);
+    await sink.save({ ...item, payload: { count: 717 } });
+    expect(versions.size).toBe(2);
+    expect(records.size).toBe(1);
+  });
+
+  it("retains a later capture when a publisher returns to earlier contents", async () => {
+    const saveIfNew = vi.fn();
+    const db = { heatingReports: { saveIfNew } } as unknown as OboDb;
+    let tick = 0;
+    const sink = heatingReportSink(db, () => new Date(Date.UTC(2026, 11, 11, 10, tick++)));
+    for (const members of [["a"], ["b"], ["a"]]) {
+      await sink.save({ ...bulletin, capture: true, payload: { members } });
+    }
+    const ids = saveIfNew.mock.calls.map(([record]) => record.id);
+    expect(new Set(ids).size).toBe(3);
+  });
+
+  it("scopes completed slides to the publication and exact image fingerprint", async () => {
+    const { sink } = testDb();
+    expect(await sink.slideMembers("article", "first")).toBeNull();
+    await sink.markSlide("article", "first", ["stationReport"]);
+    await sink.markSlide("article", "first", ["stationReport"]);
+    expect(await sink.slideMembers("article", "first")).toEqual(["stationReport"]);
+    expect(await sink.slideMembers("article", "replacement")).toBeNull();
+    expect(await sink.slideMembers("another-article", "first")).toBeNull();
+  });
+
+  it("validates source and dataset in a database-free preview", async () => {
+    const sink = heatingReportSink(null);
+    await expect(sink.save({ ...bulletin, dataset: "slides" })).rejects.toThrow();
+    await expect(sink.save(bulletin)).resolves.toBeUndefined();
+  });
+});
