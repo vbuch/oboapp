@@ -8,6 +8,7 @@ export * from "./event-message.schema";
 export * from "./extracted-data.schema";
 export * from "./geojson.schema";
 export * from "./heating-report.schema";
+export * from "./heating-outage-link.schema";
 export * from "./ingest-error.schema";
 export * from "./interest-coverage.schema";
 export * from "./message.schema";

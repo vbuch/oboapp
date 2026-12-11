@@ -16,6 +16,7 @@ import { DualWriteAdapter } from "./dual-write";
 import { MessagesRepository } from "./collections/messages";
 import { SourcesRepository } from "./collections/sources";
 import { SourceSnapshotsRepository } from "./collections/source-snapshots";
+import { HeatingOutageLinksRepository } from "./collections/heating-outage-links";
 import { HeatingReportsRepository } from "./collections/heating-reports";
 import { SourceDailyCountsRepository } from "./collections/source-daily-counts";
 import { SourceRevisionsRepository } from "./collections/source-revisions";
@@ -44,6 +45,8 @@ export interface OboDb {
   sources: SourcesRepository;
   /** Versioned observations from Sofia heating reports */
   heatingReports: HeatingReportsRepository;
+  /** Versioned decisions linking Toplo incidents with municipal outage evidence */
+  heatingOutageLinks: HeatingOutageLinksRepository;
   /** Count history observed from complete source listings */
   sourceSnapshots: SourceSnapshotsRepository;
   /** One closing count for each source and Sofia calendar day */
@@ -102,6 +105,7 @@ function buildRepositories(client: DbClient): OboDb {
     messages: new MessagesRepository(client),
     sources: new SourcesRepository(client),
     heatingReports: new HeatingReportsRepository(client),
+    heatingOutageLinks: new HeatingOutageLinksRepository(client),
     sourceSnapshots: new SourceSnapshotsRepository(client),
     sourceDailyCounts: new SourceDailyCountsRepository(client),
     sourceRevisions: new SourceRevisionsRepository(client),

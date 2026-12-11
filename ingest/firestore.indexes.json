@@ -199,6 +199,7 @@
     }
   ],
   "fieldOverrides": [
-    { "collectionGroup": "heatingReports", "fieldPath": "payloadJson", "indexes": [] }
+    { "collectionGroup": "heatingReports", "fieldPath": "payloadJson", "indexes": [] },
+    { "collectionGroup": "heatingOutageLinks", "fieldPath": "decisionJson", "indexes": [] }
   ]
 }
