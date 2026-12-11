@@ -324,6 +324,8 @@ Rows are ordered newest first by report date, observation time and then ID. `lim
 
 For a known version, supply `id` and the required `source`. The response contains at most one matching report. Optional dataset and day filters still apply. Use each `memberIds` entry from a municipal summary this way to reconstruct a specific publication, including members whose own report dates differ. An ID query cannot include a cursor.
 
+For crew history, use `source=sofia-heating-dashboard`, `dataset=teams` and a URL-encoded `outageId` copied from an outage report's `payload.id`. This matches the municipality's explicit `payload.outageId` on a crew assignment. Use the same ID with `dataset=outages` for the outage's own history. `reportDate` can narrow either result to one publication day. These links preserve each publisher record and its date. Crew rows without a linked outage remain available through the ordinary `teams` query.
+
 | Dataset | Payload |
 | --- | --- |
 | `slides` | An `article-capture` lists the article images and their SHA-256 hashes. Facts retain the image hash, URL, article date and effective date. `station-status` metrics distinguish station counts from percentages. A `restoration-summary` keeps resolved repairs and restored stations separate. A `restored-address` gives the machine transcription of the printed address. The original image is linked for verification. An `other` slide keeps a Bulgarian transcript. |

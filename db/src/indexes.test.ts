@@ -49,6 +49,14 @@ describe("INDEX_DEFINITIONS", () => {
     }
   });
 
+  it("indexes heating reports with a municipal outage ID", () => {
+    expect(INDEX_DEFINITIONS).toContainEqual({
+      collection: "heatingReports",
+      spec: { byOutage: -1 },
+      options: { name: "byOutage", sparse: true },
+    });
+  });
+
   it("indexes latest source observations within a locality", () => {
     expect(INDEX_DEFINITIONS).toContainEqual({
       collection: "sourceSnapshots",
