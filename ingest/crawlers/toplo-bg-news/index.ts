@@ -1,14 +1,26 @@
 import { createHash } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import { getSofiaDateKey, shiftCalendarDate } from "@oboapp/shared";
-import { heatingReportId, type HeatingReportInput } from "../../lib/heating-reports";
+import { heatingReportId, type HeatingReportInput, type HeatingSlideCheckpoint } from "../../lib/heating-reports";
 import type { SourceImage } from "../../lib/source-vision";
 import { downloadHtml, downloadSlide } from "./download";
 import { archiveUrl, readArchive, readBulletin } from "./news";
-import { readToploSlide, slideReports, TOPLO_EXTRACTION_VERSION, type SlideTranscription } from "./slides";
+import {
+  normalizeSlideTranscription,
+  readToploSlide,
+  slideReports,
+  TOPLO_EXTRACTION_VERSION,
+  type SlideTranscription,
+} from "./slides";
 
 interface NewsSink {
-  slideMembers(articleUrl: string, fingerprint: string): Promise<string[] | null>;
-  markSlide(articleUrl: string, fingerprint: string, memberIds: string[]): Promise<unknown>;
+  getSlideCheckpoint(articleUrl: string, fingerprint: string): Promise<HeatingSlideCheckpoint | null>;
+  claimSlide(
+    articleUrl: string,
+    fingerprint: string,
+    reading: { memberIds: string[]; transcription: Record<string, unknown> },
+  ): Promise<HeatingSlideCheckpoint>;
+  completeSlide(articleUrl: string, fingerprint: string): Promise<unknown>;
   save(report: HeatingReportInput): Promise<unknown>;
 }
 
@@ -65,19 +77,27 @@ async function saveSlide(
   const imageSha256 = createHash("sha256").update(image.bytes).digest("hex");
   const fingerprint = createHash("sha256")
     .update(JSON.stringify([TOPLO_EXTRACTION_VERSION, articleDate, imageUrl, imageSha256])).digest("hex");
-  const imageReference = { imageUrl, imageSha256 };
-  const cachedMembers = await options.sink.slideMembers(articleUrl, fingerprint);
-  if (cachedMembers) {
-    return { ...imageReference, memberIds: cachedMembers };
+  const context = { articleUrl, articleDate, imageUrl, imageSha256 };
+  const { sink } = options;
+  let checkpoint = await sink.getSlideCheckpoint(articleUrl, fingerprint);
+  if (!checkpoint) {
+    const raw = await (options.readSlide ?? readToploSlide)(image);
+    const transcription = normalizeSlideTranscription(raw);
+    const memberIds = slideReports(transcription, context).map(heatingReportId);
+    checkpoint = await sink.claimSlide(articleUrl, fingerprint, { memberIds, transcription });
   }
-  const transcription = await (options.readSlide ?? readToploSlide)(image);
-  const reports = slideReports(transcription, { articleUrl, articleDate, imageUrl, imageSha256 });
-  for (const report of reports) {
-    await options.sink.save(report);
+  if (!checkpoint.complete) {
+    // Both an overlapping crawl and a retry continue with the stored transcription.
+    const reports = slideReports(checkpoint.transcription, context);
+    if (!isDeepStrictEqual(reports.map(heatingReportId), checkpoint.memberIds)) {
+      throw new Error("Toplo slide checkpoint members do not match its transcription");
+    }
+    for (const report of reports) {
+      await sink.save(report);
+    }
+    await sink.completeSlide(articleUrl, fingerprint);
   }
-  const memberIds = reports.map(heatingReportId);
-  await options.sink.markSlide(articleUrl, fingerprint, memberIds);
-  return { ...imageReference, memberIds };
+  return { imageUrl, imageSha256, memberIds: checkpoint.memberIds };
 }
 
 export async function collectToploNews(options: CrawlOptions): Promise<void> {

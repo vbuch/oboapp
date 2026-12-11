@@ -107,13 +107,15 @@ For a one-off backfill, set `TOPLO_NEWS_LOOKBACK_DAYS` to a value from 1 to 31.
 
 Complete captures reference their members. Repeated reads keep the original
 evidence records and add a capture. A changed record gets a new immutable ID.
-Toplo's news crawler stores a slide checkpoint only after saving its extracted
-facts. Image transcriptions can contain spelling or digit errors. The source URLs
-and image hashes let consumers check them against the publication.
+Toplo's news crawler saves one transcription per slide fingerprint before handing
+off its facts and address notices. If the handoff fails, the next crawl resumes
+the saved transcription. Image transcriptions can contain spelling or digit
+errors. The source URLs and image hashes let consumers check them against the
+publication.
 
-Address-level restorations and local bulletin text are also queued for normal
-OboApp message processing. The existing `toplo-bg` incident listing and its
-snapshots continue independently.
+Address-level restorations and individual local bulletin articles are also queued
+for normal OboApp message processing. The existing `toplo-bg` incident listing and
+its snapshots continue independently.
 
 ## Instance selection and deployment
 
