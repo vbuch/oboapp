@@ -12,11 +12,19 @@ import { getLocality } from "./target-locality";
 
 const SLIDE_CHECKPOINTS = "heatingSlideCheckpoints";
 
+interface HeatingReportMessage {
+  title: string;
+  text: string;
+  publishedOn?: string;
+}
+
 export interface HeatingReportInput extends Omit<HeatingReport, "id" | "observedAt" | "payload"> {
   payload: Record<string, unknown>;
   /** Keep each completed reading of a membership manifest, including unchanged polls. */
   capture?: true;
-  message?: { title: string; text: string; publishedOn?: string };
+  message?: HeatingReportMessage;
+  /** Queue each notice separately when one report contains several articles. */
+  messages?: readonly HeatingReportMessage[];
 }
 
 function digest(value: string): string {
@@ -58,7 +66,6 @@ export function heatingReportSink(db: OboDb | null, now: () => Date = () => new 
   return {
     async save(input: HeatingReportInput): Promise<void> {
       const evidence = evidenceFields(input);
-      const { message } = input;
       const observedAt = now().toISOString();
       const versionId = heatingReportId(input);
       const id = input.capture ? digest(JSON.stringify([versionId, observedAt])) : versionId;
@@ -68,7 +75,8 @@ export function heatingReportSink(db: OboDb | null, now: () => Date = () => new 
       }
       await db.heatingReports.saveIfNew(report);
       // Retry the handoff even if a previous attempt saved only the report.
-      if (message) {
+      const messages = input.messages ?? (input.message ? [input.message] : []);
+      for (const message of messages) {
         const publishedOn = HeatingReportDateSchema.parse(message.publishedOn ?? report.reportDate);
         const messageKey = digest(JSON.stringify([
           report.source, report.dataset, report.itemKey, publishedOn, message.title, message.text,

@@ -79,6 +79,15 @@ function articles(lines: string[]): string[] {
   return result.filter(Boolean);
 }
 
+function articleBody(section: string): string {
+  // The day heading belongs to the report even if a different article moves first.
+  return section.split("\n")
+    .map(plainLine)
+    .filter((line) => !dateHeading.test(line))
+    .join("\n")
+    .trim();
+}
+
 function report(date: string, day: DaySection): HeatingReportInput {
   const sections = articles(day.lines);
   if (sections.length === 0) {
@@ -87,8 +96,9 @@ function report(date: string, day: DaySection): HeatingReportInput {
   const title = `Бюлетин на кризисния щаб за топлоснабдяването, ${date}`;
   // Keep the entire selected article, including its qualifiers and forecasts.
   // Only articles with a concrete named place are candidates for the map.
-  const mappable = sections.map((section) => section.split("\n").map(plainLine).join("\n"))
-    .filter((text) => namedPlace.test(text) && heatingWork.test(text));
+  const messages = sections.map(articleBody)
+    .filter((text) => namedPlace.test(text) && heatingWork.test(text))
+    .map((text) => ({ title, text: `${title}\n\n${text}` }));
   return {
     source: "sofia-heating-bulletin",
     dataset: "bulletin-text",
@@ -96,7 +106,7 @@ function report(date: string, day: DaySection): HeatingReportInput {
     itemKey: `bulletin:${date}`,
     sourceUrl: `${bulletinUrl}/edit`,
     payload: { headings: day.headings, sections },
-    ...(mappable.length > 0 && { message: { title, text: [title, ...mappable].join("\n\n") } }),
+    ...(messages.length > 0 && { messages }),
   };
 }
 
