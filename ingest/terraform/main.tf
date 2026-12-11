@@ -342,6 +342,14 @@ resource "google_cloud_run_v2_job" "crawlers" {
         }
 
         dynamic "env" {
+          for_each = each.value.source == "toplo-bg-news" && var.toplo_news_vision_model != "" ? [var.toplo_news_vision_model] : []
+          content {
+            name  = "TOPLO_NEWS_VISION_MODEL"
+            value = env.value
+          }
+        }
+
+        dynamic "env" {
           for_each = var.toplo_source_revisions && each.value.source == "toplo-bg" ? [1] : []
           content {
             name  = "TOPLO_SOURCE_REVISIONS"

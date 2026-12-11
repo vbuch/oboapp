@@ -124,6 +124,12 @@ variable "crawler_proxy_secret_id" {
   }
 }
 
+variable "toplo_news_vision_model" {
+  description = "Optional Gemini model override for the Toplo news slide reader. Defaults to the configured ingest model."
+  type        = string
+  default     = ""
+}
+
 variable "toplo_source_revisions" {
   description = "Enable estimate revisions for selected Toplo crawl jobs with a single database adapter."
   type        = bool
