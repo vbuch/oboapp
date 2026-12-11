@@ -39,6 +39,15 @@ function makeRecorder(): IngestErrorRecorder & {
 }
 
 describe("isRetryableError", () => {
+  it("recognizes structured SDK and nested API errors without stringifying arbitrary objects", () => {
+    expect(isRetryableError({ status: 503 })).toBe(true);
+    expect(isRetryableError({ error: { code: 429 } })).toBe(true);
+    expect(isRetryableError({ error: { status: "UNAVAILABLE" } })).toBe(true);
+    expect(isRetryableError({ message: 'API returned {"code": 500}' })).toBe(true);
+    expect(isRetryableError({ error: { code: 400 } })).toBe(false);
+    expect(isRetryableError('{"code":5030}')).toBe(false);
+  });
+
   it("returns true for 503 UNAVAILABLE errors", () => {
     const err = new Error(
       '{"error":{"code":503,"message":"high demand","status":"UNAVAILABLE"}}',

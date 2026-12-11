@@ -12,15 +12,14 @@ const MAX_RETRIES = 3;
 const BASE_RETRY_DELAY_MS = 1000;
 
 // HTTP status codes that indicate a transient error worth retrying
-const RETRYABLE_STATUS_CODES = [429, 500, 503];
+const RETRYABLE_STATUS_CODES = new Set([429, 500, 503]);
+const RETRYABLE_STATUS_NAMES = new Set(["UNAVAILABLE", "RESOURCE_EXHAUSTED"]);
 
 /**
  * Gets or creates the Gemini AI client instance
  */
 function getAiClient(): GoogleGenAI {
-  if (!ai) {
-    ai = new GoogleGenAI({ apiKey: process.env.GOOGLE_AI_API_KEY || "" });
-  }
+  ai ??= new GoogleGenAI({ apiKey: process.env.GOOGLE_AI_API_KEY ?? "" });
   return ai;
 }
 
@@ -31,19 +30,34 @@ export interface GeminiApiOptions {
   readonly responseSchema?: unknown;
 }
 
-/**
- * Returns true if the error is transient and the request should be retried.
- * Handles GoogleGenAI errors which include the HTTP status code in the message.
- */
-export function isRetryableError(error: unknown): boolean {
-  if (!error) return false;
+function hasRetryableStatus(value: unknown): boolean {
+  if (!value || typeof value !== "object") {
+    return false;
+  }
+  const code = "code" in value ? value.code : undefined;
+  const status = "status" in value ? value.status : undefined;
+  return (typeof code === "number" && RETRYABLE_STATUS_CODES.has(code))
+    || (typeof status === "number" && RETRYABLE_STATUS_CODES.has(status))
+    || (typeof status === "string" && RETRYABLE_STATUS_NAMES.has(status));
+}
 
-  const text = error instanceof Error ? error.message : String(error);
-  return (
-    RETRYABLE_STATUS_CODES.some((code) => text.includes(`"code":${code}`)) ||
-    text.includes('"status":"UNAVAILABLE"') ||
-    text.includes('"status":"RESOURCE_EXHAUSTED"')
-  );
+/** Google SDK versions expose either a structured status or a message containing the API error JSON. */
+export function isRetryableError(error: unknown): boolean {
+  let message = error;
+  if (error && typeof error === "object") {
+    if (hasRetryableStatus(error) || ("error" in error && hasRetryableStatus(error.error))) {
+      return true;
+    }
+    if ("message" in error) {
+      message = error.message;
+    }
+  }
+  if (typeof message !== "string") {
+    return false;
+  }
+  const code = /"code"\s*:\s*(\d+)/u.exec(message)?.[1];
+  const status = /"status"\s*:\s*"([^"]+)"/u.exec(message)?.[1];
+  return RETRYABLE_STATUS_CODES.has(Number(code)) || RETRYABLE_STATUS_NAMES.has(status ?? "");
 }
 
 /**
