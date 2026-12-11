@@ -57,6 +57,14 @@ describe("INDEX_DEFINITIONS", () => {
     });
   });
 
+  it("indexes the latest link decisions for a Toplo incident", () => {
+    expect(INDEX_DEFINITIONS).toContainEqual({
+      collection: "heatingOutageLinks",
+      spec: { byToplo: -1 },
+      options: { name: "byToplo" },
+    });
+  });
+
   it("indexes latest source observations within a locality", () => {
     expect(INDEX_DEFINITIONS).toContainEqual({
       collection: "sourceSnapshots",

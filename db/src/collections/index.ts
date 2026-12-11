@@ -1,3 +1,4 @@
+export { HEATING_OUTAGE_LINKS_COLLECTION, HeatingOutageLinksRepository } from "./heating-outage-links";
 export {
   HEATING_REPORTS_COLLECTION,
   HeatingReportsRepository,
