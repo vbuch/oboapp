@@ -12,6 +12,11 @@ import { getLocality } from "./target-locality";
 
 const SLIDE_CHECKPOINTS = "heatingSlideCheckpoints";
 
+// A replay can refer to a newer evidence version even when the notice is unchanged.
+const noticeIdentityFields = [
+  "url", "deepLinkUrl", "sourceType", "locality", "title", "message", "datePublished",
+] as const;
+
 interface HeatingReportMessage {
   title: string;
   text: string;
@@ -93,6 +98,22 @@ function saveSlideClaim(
   });
 }
 
+async function saveSlideCompletion(db: OboDb, articleUrl: string, fingerprint: string, completedAt: string) {
+  const isMatchingCompletion = (data: Record<string, unknown>) => {
+    return data.articleUrl === articleUrl
+      && data.fingerprint === fingerprint
+      && typeof data.completedAt === "string";
+  };
+  // A separate completion record keeps the claim immutable across replicas.
+  await createOrReadImmutable(db.client, {
+    collection: SLIDE_CHECKPOINTS,
+    id: completedSlideId(articleUrl, fingerprint),
+    data: { articleUrl, fingerprint, completedAt },
+    acceptExisting: isMatchingCompletion,
+    acceptReplica: isMatchingCompletion,
+  });
+}
+
 async function withSlideCompletion(
   db: OboDb,
   articleUrl: string,
@@ -104,25 +125,17 @@ async function withSlideCompletion(
   }
   const completion = await db.client.findOne(SLIDE_CHECKPOINTS, completedSlideId(articleUrl, fingerprint));
   if (completion) {
+    if (completion.articleUrl !== articleUrl
+      || completion.fingerprint !== fingerprint
+      || typeof completion.completedAt !== "string") {
+      throw new Error("Invalid Toplo slide completion marker");
+    }
+    if (db.client.createImmutableOnBoth) {
+      await saveSlideCompletion(db, articleUrl, fingerprint, completion.completedAt);
+    }
     return { memberIds: checkpoint.memberIds, complete: true };
   }
   return checkpoint;
-}
-
-async function createOnce(
-  db: OboDb,
-  collection: string,
-  id: string,
-  fields: Record<string, unknown>,
-): Promise<void> {
-  try {
-    await db.client.createOne(collection, fields, id);
-  } catch (error) {
-    const code = error instanceof Error && "code" in error ? error.code : null;
-    if (code !== 6 && code !== 11000 && code !== "already-exists") {
-      throw error;
-    }
-  }
 }
 
 /** Preserve publisher evidence before handing eligible text to normal ingestion. */
@@ -146,7 +159,7 @@ export function heatingReportSink(db: OboDb | null, now: () => Date = () => new 
           report.source, report.dataset, report.itemKey, publishedOn, message.title, message.text,
         ]));
         const identity = `urn:obo:heating-message:${messageKey}`;
-        await createOnce(db, SOURCES_COLLECTION, encodeDocumentId(identity), {
+        const notice = {
           url: identity,
           deepLinkUrl: report.sourceUrl,
           sourceType: report.source,
@@ -157,6 +170,18 @@ export function heatingReportSink(db: OboDb | null, now: () => Date = () => new 
           datePublished: publishedOn,
           crawledAt: new Date(observedAt),
           processed: false,
+        };
+        const matchesNotice = (stored: Record<string, unknown>) => {
+          return noticeIdentityFields.every((field) => {
+            return stored[field] === notice[field];
+          });
+        };
+        await createOrReadImmutable(db.client, {
+          collection: SOURCES_COLLECTION,
+          id: encodeDocumentId(identity),
+          data: notice,
+          acceptExisting: matchesNotice,
+          acceptReplica: matchesNotice,
         });
       }
     },
@@ -202,17 +227,7 @@ export function heatingReportSink(db: OboDb | null, now: () => Date = () => new 
       if (!db) {
         return;
       }
-      // A separate completion record keeps the claim immutable across replicas.
-      await createOrReadImmutable(db.client, {
-        collection: SLIDE_CHECKPOINTS,
-        id: completedSlideId(articleUrl, fingerprint),
-        data: { articleUrl, fingerprint, completedAt: now().toISOString() },
-        acceptExisting: (data) => {
-          return data.articleUrl === articleUrl
-            && data.fingerprint === fingerprint
-            && typeof data.completedAt === "string";
-        },
-      });
+      await saveSlideCompletion(db, articleUrl, fingerprint, now().toISOString());
     },
   };
 }

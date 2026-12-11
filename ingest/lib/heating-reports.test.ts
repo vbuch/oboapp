@@ -1,4 +1,4 @@
-import type { OboDb } from "@oboapp/db";
+import { DualWriteAdapter, HeatingReportsRepository, SOURCES_COLLECTION, type DbClient, type OboDb } from "@oboapp/db";
 import { describe, expect, it, vi } from "vitest";
 import { heatingReportId, heatingReportSink, type HeatingReportInput } from "./heating-reports";
 
@@ -33,6 +33,35 @@ function testDb() {
   };
   const sink = heatingReportSink({ heatingReports, client } as unknown as OboDb);
   return { sink, versions, records, client };
+}
+
+function testReplica() {
+  const records = new Map<string, Record<string, unknown>>();
+  const createOne = vi.fn(async (collection: string, data: Record<string, unknown>, id: string) => {
+    const key = collection + "/" + id;
+    if (records.has(key)) {
+      throw Object.assign(new Error("Already exists"), { code: 6 });
+    }
+    records.set(key, { ...data });
+    return id;
+  });
+  const insertOne = vi.fn(async (collection: string, data: Record<string, unknown>, id: string) => {
+    return createOne(collection, data, id);
+  });
+  const findOne = vi.fn(async (collection: string, id: string) => {
+    return records.get(collection + "/" + id) ?? null;
+  });
+  return { client: { createOne, insertOne, findOne } as unknown as DbClient, records, createOne, insertOne };
+}
+
+function testDualSink() {
+  const primary = testReplica();
+  const secondary = testReplica();
+  const client = new DualWriteAdapter("firestore", primary.client, secondary.client);
+  let minute = 0;
+  const now = () => new Date(Date.UTC(2026, 11, 11, 10, minute++));
+  const sink = heatingReportSink({ client, heatingReports: new HeatingReportsRepository(client) } as OboDb, now);
+  return { primary, secondary, sink };
 }
 
 describe("heating report evidence", () => {
@@ -94,6 +123,49 @@ describe("heating report evidence", () => {
     ]);
   });
 
+  it("repairs a failed notice mirror and preserves existing notice processing on either backend", async () => {
+    const { primary, secondary, sink } = testDualSink();
+    const input = {
+      ...bulletin,
+      message: { title: "Bulletin", text: "Repairs at a school." },
+    };
+    const immutableCreate = secondary.createOne.getMockImplementation();
+    if (!immutableCreate) {
+      throw new Error("Missing replica implementation");
+    }
+    secondary.createOne.mockImplementation(async (collection, data, id) => {
+      if (collection === SOURCES_COLLECTION) {
+        throw new Error("Cannot write the notice");
+      }
+      return immutableCreate(collection, data, id);
+    });
+    secondary.insertOne.mockRejectedValueOnce(new Error("Cannot write the notice"));
+
+    await expect(sink.save(input)).rejects.toThrow("Cannot write the notice");
+    const notice = [...primary.records.entries()].find(([key]) => {
+      return key.startsWith(SOURCES_COLLECTION + "/");
+    });
+    if (!notice) {
+      throw new Error("Expected the primary to retain the notice");
+    }
+    const [key, raw] = notice;
+    expect(secondary.records.has(key)).toBe(false);
+    raw.processed = true;
+    secondary.createOne.mockImplementation(immutableCreate);
+
+    await sink.save({ ...input, payload: { count: 717 } });
+    const repaired = secondary.records.get(key);
+    expect(repaired).toEqual(raw);
+    if (!repaired) {
+      throw new Error("Expected the secondary notice to be repaired");
+    }
+
+    repaired.processed = false;
+    await sink.save(input);
+    expect(primary.records.get(key)?.processed).toBe(true);
+    expect(secondary.records.get(key)?.processed).toBe(false);
+  });
+
   it("retains a later capture when a publisher returns to earlier contents", async () => {
     const saveIfNew = vi.fn();
     const db = { heatingReports: { saveIfNew } } as unknown as OboDb;
@@ -139,6 +211,19 @@ describe("heating report evidence", () => {
     expect(await sink.getSlideCheckpoint("article", "first"))
       .toEqual({ memberIds: ["stationReport"], complete: true });
     expect(client.findOne).toHaveBeenCalledTimes(1);
+  });
+
+  it("repairs a completion marker before reporting a slide as complete", async () => {
+    const { primary, secondary, sink } = testDualSink();
+    await sink.claimSlide("article", "first", { memberIds: ["stationReport"], transcription: {} });
+    secondary.createOne.mockRejectedValueOnce(new Error("Cannot write completion"));
+    await expect(sink.completeSlide("article", "first")).rejects.toThrow("Cannot write completion");
+    expect(primary.records.size).toBe(2);
+    expect(secondary.records.size).toBe(1);
+
+    expect(await sink.getSlideCheckpoint("article", "first"))
+      .toEqual({ memberIds: ["stationReport"], complete: true });
+    expect(secondary.records).toEqual(primary.records);
   });
 
   it("validates source and dataset in a database-free preview", async () => {
