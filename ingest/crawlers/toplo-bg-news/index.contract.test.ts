@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { heatingReportId, type HeatingReportInput, type HeatingSlideCheckpoint } from "../../lib/heating-reports";
 import { collectToploNews, newsLookbackDays } from "./index";
 import { archiveUrl, readArchive, readBulletin } from "./news";
 import { downloadSlide } from "./download";
@@ -27,6 +28,65 @@ function jpeg(version: number) {
   return new Response(new Uint8Array([255, 216, 255, version, 255, 217]), {
     headers: { "content-type": "image/jpeg" },
   });
+}
+
+function crawlFixture() {
+  const checkpoints = new Map<string, HeatingSlideCheckpoint>();
+  const observations = new Map<string, HeatingReportInput>();
+  const sink = {
+    save: vi.fn(async (report: HeatingReportInput) => {
+      if (!report.capture) {
+        observations.set(heatingReportId(report), report);
+      }
+    }),
+    getSlideCheckpoint: vi.fn(async (_url: string, key: string) => {
+      return checkpoints.get(key) ?? null;
+    }),
+    claimSlide: vi.fn(async (
+      _url: string,
+      key: string,
+      reading: { memberIds: string[]; transcription: Record<string, unknown> },
+    ): Promise<HeatingSlideCheckpoint> => {
+      const current = checkpoints.get(key);
+      if (current) {
+        return current;
+      }
+      const checkpoint = { complete: false as const, ...reading };
+      checkpoints.set(key, checkpoint);
+      return checkpoint;
+    }),
+    completeSlide: vi.fn(async (_url: string, key: string) => {
+      const current = checkpoints.get(key);
+      if (!current) {
+        throw new Error("Missing checkpoint");
+      }
+      checkpoints.set(key, { complete: true, memberIds: current.memberIds });
+    }),
+  };
+  const pages = new Map([
+    [archiveUrl("2026-12", 0), archiveEntry("Друго", "other") + "<script>window.newsCount=2;</script>"],
+    [archiveUrl("2026-12", 1), archiveEntry(title, "ref_1012") + "<script>window.newsCount=2;</script>"],
+    [articleUrl, article],
+  ]);
+  let imageVersion = 0;
+  const fetcher = vi.fn(async (url: RequestInfo | URL) => {
+    if (url === imageUrl) {
+      return jpeg(imageVersion);
+    }
+    const body = pages.get(String(url));
+    if (!body) {
+      throw new Error("Unexpected URL");
+    }
+    return new Response(body, { headers: { "content-type": "text/html; charset=utf-8" } });
+  });
+  return {
+    options: { sink, fetcher, now: new Date("2026-12-11T08:00:00Z") },
+    checkpoints,
+    observations,
+    setImageVersion(version: number) {
+      imageVersion = version;
+    },
+  };
 }
 
 describe("Toplo bulletin source", () => {
@@ -138,41 +198,22 @@ describe("Toplo bulletin source", () => {
     expect(fetcher).not.toHaveBeenCalled();
   });
 
-  it("paginates discovery and checkpoints only after all facts save, skipping unchanged paid reads", async () => {
-    const checkpoints = new Map<string, string[]>();
-    const sink = {
-      save: vi.fn().mockRejectedValueOnce(new Error("storage busy")),
-      slideMembers: vi.fn(async (_url: string, key: string) => checkpoints.get(key) ?? null),
-      markSlide: vi.fn(async (_url: string, key: string, memberIds: string[]) => {
-        checkpoints.set(key, memberIds);
-      }),
-    };
-    const pages = new Map([
-      [archiveUrl("2026-12", 0), archiveEntry("Друго", "other") + "<script>window.newsCount=2;</script>"],
-      [archiveUrl("2026-12", 1), archiveEntry(title, "ref_1012") + "<script>window.newsCount=2;</script>"],
-      [articleUrl, article],
-    ]);
-    let imageVersion = 0;
-    const fetcher = vi.fn(async (url: RequestInfo | URL) => {
-      if (url === imageUrl) {
-        return jpeg(imageVersion);
-      }
-      const body = pages.get(String(url));
-      if (!body) {
-        throw new Error("Unexpected URL");
-      }
-      return new Response(body, { headers: { "content-type": "text/html; charset=utf-8" } });
-    });
+  it("paginates discovery, resumes an incomplete checkpoint and reads only changed slides", async () => {
+    const { options: crawlOptions, checkpoints, setImageVersion } = crawlFixture();
+    const { sink, fetcher } = crawlOptions;
+    sink.save.mockRejectedValueOnce(new Error("storage busy"));
     const readSlide = vi.fn(async () => restored);
-    const options = { sink, readSlide, fetcher, now: new Date("2026-12-11T08:00:00Z") };
+    const options = { ...crawlOptions, readSlide };
     await expect(collectToploNews(options)).rejects.toThrow("Could not process");
-    expect(sink.markSlide).not.toHaveBeenCalled();
+    expect(sink.claimSlide).toHaveBeenCalledOnce();
+    expect([...checkpoints.values()]).toMatchObject([{ complete: false }]);
+    expect(sink.completeSlide).not.toHaveBeenCalled();
     expect(sink.save).not.toHaveBeenCalledWith(expect.objectContaining({ capture: true }));
     await collectToploNews(options);
     await collectToploNews(options);
-    expect(readSlide).toHaveBeenCalledTimes(2);
+    expect(readSlide).toHaveBeenCalledOnce();
     expect(sink.save).toHaveBeenCalledTimes(5);
-    expect(sink.markSlide).toHaveBeenCalledTimes(1);
+    expect(sink.completeSlide).toHaveBeenCalledOnce();
     expect(fetcher).toHaveBeenCalledWith(imageUrl, { redirect: "error", signal: expect.any(AbortSignal) });
     const first = sink.save.mock.calls[1][0];
     expect(sink.save.mock.calls[4][0]).toMatchObject({
@@ -180,17 +221,63 @@ describe("Toplo bulletin source", () => {
       payload: { kind: "article-capture", images: [{ imageUrl, imageSha256: first.payload.imageSha256,
         memberIds: [expect.stringMatching(/^[a-f0-9]{64}$/u), expect.stringMatching(/^[a-f0-9]{64}$/u)] }] },
     });
-    imageVersion++;
+    setImageVersion(1);
     await collectToploNews(options);
     const corrected = sink.save.mock.calls[5][0];
     expect(corrected.itemKey).toBe(first.itemKey);
     expect(corrected.payload.imageSha256).not.toBe(first.payload.imageSha256);
     expect(checkpoints.size).toBe(2);
-    expect(readSlide).toHaveBeenCalledTimes(3);
-    imageVersion = 0;
+    expect(readSlide).toHaveBeenCalledTimes(2);
+    setImageVersion(0);
     await collectToploNews(options);
-    expect(sink.save.mock.lastCall?.[0].payload.images[0].imageSha256).toBe(first.payload.imageSha256);
+    expect(sink.save.mock.lastCall?.[0].payload).toMatchObject({
+      images: [{ imageSha256: first.payload.imageSha256 }],
+    });
     expect(sink.save.mock.lastCall?.[0].payload.memberIds).toEqual(sink.save.mock.calls[4][0].payload.memberIds);
-    expect(readSlide).toHaveBeenCalledTimes(3);
+    expect(readSlide).toHaveBeenCalledTimes(2);
+  });
+
+  it("publishes only the winning transcription when two crawls see the same image", async () => {
+    const { options, observations } = crawlFixture();
+    const { sink } = options;
+    const secondStarted = Promise.withResolvers<void>();
+    const firstClaimed = Promise.withResolvers<void>();
+    const claimSlide = sink.claimSlide.getMockImplementation();
+    if (!claimSlide) {
+      throw new Error("Missing checkpoint implementation");
+    }
+    sink.claimSlide.mockImplementationOnce(async (...args) => {
+      const checkpoint = await claimSlide(...args);
+      firstClaimed.resolve();
+      return checkpoint;
+    });
+    const readFirst = vi.fn(async () => {
+      await secondStarted.promise;
+      return { ...restored, ignored: "omitted from the checkpoint" };
+    });
+    const readSecond = vi.fn(async () => {
+      secondStarted.resolve();
+      await firstClaimed.promise;
+      return { ...restored, transcript: null, addresses: ["ул. Друг адрес № 7"] };
+    });
+    await Promise.all([
+      collectToploNews({ ...options, readSlide: readFirst }),
+      collectToploNews({ ...options, readSlide: readSecond }),
+    ]);
+    await collectToploNews({ ...options, readSlide: readFirst });
+    expect(readFirst).toHaveBeenCalledOnce();
+    expect(readSecond).toHaveBeenCalledOnce();
+    expect(sink.claimSlide).toHaveBeenCalledTimes(2);
+    expect(sink.claimSlide.mock.calls[0][2].transcription).not.toHaveProperty("ignored");
+    const members = sink.claimSlide.mock.calls[0][2].memberIds;
+    expect(sink.claimSlide.mock.calls[1][2].memberIds).not.toEqual(members);
+    expect([...observations.keys()]).toEqual(members);
+    expect([...observations.values()].flatMap(({ message }) => {
+      return message ? [message.text] : [];
+    })).toEqual([expect.stringContaining(restored.addresses[0])]);
+    const captures = sink.save.mock.calls.flatMap(([report]) => {
+      return report.capture ? [report.payload.memberIds] : [];
+    });
+    expect(captures).toEqual([members, members, members]);
   });
 });

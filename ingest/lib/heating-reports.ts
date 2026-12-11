@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { SOURCES_COLLECTION, type OboDb } from "@oboapp/db";
+import { createOrReadImmutable, SOURCES_COLLECTION, type OboDb } from "@oboapp/db";
 import {
   canonicalHeatingJson,
   HeatingReportDateSchema,
@@ -27,6 +27,17 @@ export interface HeatingReportInput extends Omit<HeatingReport, "id" | "observed
   messages?: readonly HeatingReportMessage[];
 }
 
+export type HeatingSlideCheckpoint =
+  | { memberIds: string[]; complete: true }
+  | { memberIds: string[]; complete: false; transcription: unknown };
+
+interface SlideClaim {
+  memberIds: string[];
+  transcription: Record<string, unknown>;
+}
+
+const slideMemberIdsSchema = HeatingReportIdSchema.array().min(1);
+
 function digest(value: string): string {
   return createHash("sha256").update(value).digest("hex");
 }
@@ -43,6 +54,59 @@ export function heatingReportId(input: HeatingReportInput): string {
 
 function checkpointId(articleUrl: string, fingerprint: string): string {
   return digest(JSON.stringify(["toplo-bg-news", articleUrl, fingerprint]));
+}
+
+function completedSlideId(articleUrl: string, fingerprint: string): string {
+  return digest(JSON.stringify(["toplo-bg-news-completed", articleUrl, fingerprint]));
+}
+
+function decodeCheckpoint(data: Record<string, unknown>): HeatingSlideCheckpoint {
+  const memberIds = slideMemberIdsSchema.parse(data.memberIds);
+  // Checkpoints written before claims were introduced were saved after handoff.
+  if (typeof data.completedAt === "string") {
+    return { memberIds, complete: true };
+  }
+  if (typeof data.transcriptionJson !== "string") {
+    throw new Error("Missing Toplo slide checkpoint transcription");
+  }
+  const transcription: unknown = JSON.parse(data.transcriptionJson);
+  return { memberIds, complete: false, transcription };
+}
+
+function saveSlideClaim(
+  db: OboDb,
+  articleUrl: string,
+  fingerprint: string,
+  data: Record<string, unknown>,
+) {
+  return createOrReadImmutable(db.client, {
+    collection: SLIDE_CHECKPOINTS,
+    id: checkpointId(articleUrl, fingerprint),
+    data,
+    acceptExisting: (stored) => {
+      if (stored.articleUrl !== articleUrl || stored.fingerprint !== fingerprint) {
+        return false;
+      }
+      decodeCheckpoint(stored);
+      return true;
+    },
+  });
+}
+
+async function withSlideCompletion(
+  db: OboDb,
+  articleUrl: string,
+  fingerprint: string,
+  checkpoint: HeatingSlideCheckpoint,
+): Promise<HeatingSlideCheckpoint> {
+  if (checkpoint.complete) {
+    return checkpoint;
+  }
+  const completion = await db.client.findOne(SLIDE_CHECKPOINTS, completedSlideId(articleUrl, fingerprint));
+  if (completion) {
+    return { memberIds: checkpoint.memberIds, complete: true };
+  }
+  return checkpoint;
 }
 
 async function createOnce(
@@ -96,7 +160,7 @@ export function heatingReportSink(db: OboDb | null, now: () => Date = () => new 
         });
       }
     },
-    async slideMembers(articleUrl: string, fingerprint: string): Promise<string[] | null> {
+    async getSlideCheckpoint(articleUrl: string, fingerprint: string): Promise<HeatingSlideCheckpoint | null> {
       if (!db) {
         return null;
       }
@@ -104,14 +168,51 @@ export function heatingReportSink(db: OboDb | null, now: () => Date = () => new 
       if (!marker) {
         return null;
       }
-      return HeatingReportIdSchema.array().min(1).parse(marker.memberIds);
-    },
-    async markSlide(articleUrl: string, fingerprint: string, memberIds: string[]): Promise<void> {
-      if (db) {
-        await createOnce(db, SLIDE_CHECKPOINTS, checkpointId(articleUrl, fingerprint), {
-          articleUrl, fingerprint, memberIds, completedAt: now().toISOString(),
+      const checkpoint = await withSlideCompletion(db, articleUrl, fingerprint, decodeCheckpoint(marker));
+      if (!checkpoint.complete && db.client.createImmutableOnBoth) {
+        // A previous claim may have reached the primary before the replica was available.
+        await saveSlideClaim(db, articleUrl, fingerprint, {
+          articleUrl,
+          fingerprint,
+          memberIds: marker.memberIds,
+          transcriptionJson: marker.transcriptionJson,
         });
       }
+      return checkpoint;
+    },
+    async claimSlide(articleUrl: string, fingerprint: string, claim: SlideClaim): Promise<HeatingSlideCheckpoint> {
+      const memberIds = slideMemberIdsSchema.parse(claim.memberIds);
+      if (!db) {
+        return { memberIds, complete: false, transcription: claim.transcription };
+      }
+      const { created, data } = await saveSlideClaim(db, articleUrl, fingerprint, {
+        articleUrl,
+        fingerprint,
+        memberIds,
+        // Store a JSON string so document databases do not index the model's fields or addresses.
+        transcriptionJson: JSON.stringify(claim.transcription),
+      });
+      const checkpoint = decodeCheckpoint(data);
+      if (created) {
+        return checkpoint;
+      }
+      return withSlideCompletion(db, articleUrl, fingerprint, checkpoint);
+    },
+    async completeSlide(articleUrl: string, fingerprint: string): Promise<void> {
+      if (!db) {
+        return;
+      }
+      // A separate completion record keeps the claim immutable across replicas.
+      await createOrReadImmutable(db.client, {
+        collection: SLIDE_CHECKPOINTS,
+        id: completedSlideId(articleUrl, fingerprint),
+        data: { articleUrl, fingerprint, completedAt: now().toISOString() },
+        acceptExisting: (data) => {
+          return data.articleUrl === articleUrl
+            && data.fingerprint === fingerprint
+            && typeof data.completedAt === "string";
+        },
+      });
     },
   };
 }

@@ -106,14 +106,39 @@ describe("heating report evidence", () => {
     expect(new Set(ids).size).toBe(3);
   });
 
-  it("scopes completed slides to the publication and exact image fingerprint", async () => {
+  it("keeps the first claimed transcription and tracks its completion separately", async () => {
     const { sink } = testDb();
-    expect(await sink.slideMembers("article", "first")).toBeNull();
-    await sink.markSlide("article", "first", ["stationReport"]);
-    await sink.markSlide("article", "first", ["stationReport"]);
-    expect(await sink.slideMembers("article", "first")).toEqual(["stationReport"]);
-    expect(await sink.slideMembers("article", "replacement")).toBeNull();
-    expect(await sink.slideMembers("another-article", "first")).toBeNull();
+    const winner = { memberIds: ["stationReport"], transcription: { stations: 42 } };
+    const loser = { memberIds: ["otherStationReport"], transcription: { stations: 43 } };
+    const pending = { ...winner, complete: false };
+    const completed = { memberIds: winner.memberIds, complete: true };
+    expect(await sink.getSlideCheckpoint("article", "first")).toBeNull();
+    expect(await sink.claimSlide("article", "first", winner)).toEqual(pending);
+    expect(await sink.claimSlide("article", "first", loser)).toEqual(pending);
+    expect(await sink.getSlideCheckpoint("article", "first")).toEqual(pending);
+    await sink.completeSlide("article", "first");
+    await sink.completeSlide("article", "first");
+    expect(await sink.claimSlide("article", "first", loser)).toEqual(completed);
+    expect(await sink.getSlideCheckpoint("article", "first")).toEqual(completed);
+    expect(await sink.getSlideCheckpoint("article", "replacement")).toBeNull();
+    expect(await sink.getSlideCheckpoint("another-article", "first")).toBeNull();
+  });
+
+  it("recognizes earlier checkpoints that were saved after the handoff", async () => {
+    const { sink, records, client } = testDb();
+    await sink.claimSlide("article", "first", { memberIds: ["stationReport"], transcription: {} });
+    const [key] = records.keys();
+    records.set(key, {
+      articleUrl: "article",
+      fingerprint: "first",
+      memberIds: ["stationReport"],
+      completedAt: "2026-12-11T12:00:00.000Z",
+    });
+    client.findOne.mockClear();
+
+    expect(await sink.getSlideCheckpoint("article", "first"))
+      .toEqual({ memberIds: ["stationReport"], complete: true });
+    expect(client.findOne).toHaveBeenCalledTimes(1);
   });
 
   it("validates source and dataset in a database-free preview", async () => {
