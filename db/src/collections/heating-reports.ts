@@ -19,6 +19,12 @@ export const HEATING_REPORTS_COLLECTION = "heatingReports";
 const MAX_REPORT_BYTES = 768 * 1024;
 const MAX_PAGE_BYTES = 1024 * 1024 - 1024;
 const READ_BATCH_SIZE = 8;
+const IDS_PER_QUERY = 30;
+const CAPTURE_BATCH_SIZE = 64;
+const CAPTURE_LIMIT = 2000;
+const CAPTURE_BYTE_LIMIT = 64 * 1024 * 1024;
+const captureMemberIds = HeatingReportIdSchema.array();
+const observationTime = z.iso.datetime({ offset: true });
 
 type ReportInput = Omit<HeatingReport, "payload"> & { payload: Record<string, unknown> };
 
@@ -60,6 +66,25 @@ function outageIndex(report: HeatingReport): string | undefined {
     return undefined;
   }
   return makePrefix({ source: report.source, dataset: report.dataset, outageId }) + position(report);
+}
+
+function outageCaptureIndex(report: HeatingReport): string | undefined {
+  if (report.source !== "sofia-heating-dashboard" || report.dataset !== "outages" || report.itemKey !== "summary") {
+    return undefined;
+  }
+  captureMemberIds.parse(report.payload.memberIds);
+  return report.observedAt + "|" + report.id;
+}
+
+function timeBound(value: string, lower: boolean): string {
+  const validated = observationTime.parse(value);
+  let millis = Date.parse(validated);
+  // Stored observations have millisecond precision. Round a finer lower bound up.
+  const fraction = /\.(\d+)/u.exec(validated)?.[1];
+  if (lower && fraction && /[1-9]/u.test(fraction.slice(3))) {
+    millis++;
+  }
+  return new Date(millis).toISOString();
 }
 
 function cursorScope(filters: HeatingReportFilters): (string | null)[] {
@@ -107,6 +132,7 @@ function readRecord(row: Record<string, unknown>): HeatingReport {
     row.bySource !== [record.source, suffix].join("|") ||
     row.byDataset !== [record.source, record.dataset, suffix].join("|") ||
     (row.byOutage !== undefined && row.byOutage !== outageIndex(record)) ||
+    (row.byOutageCapture !== undefined && row.byOutageCapture !== outageCaptureIndex(record)) ||
     (row._id !== undefined && row._id !== record.id)
   ) {
     throw new Error("Stored heating report does not match its index");
@@ -126,6 +152,63 @@ export class HeatingReportsRepository {
     return row && readRecord(row);
   }
 
+  /** Read requested immutable versions once. Missing IDs are absent from the result. */
+  async findByIds(ids: readonly string[]): Promise<HeatingReport[]> {
+    const distinct = HeatingReportIdSchema.array().parse([...new Set(ids)]);
+    const found = new Map<string, HeatingReport>();
+    for (let offset = 0; offset < distinct.length; offset += IDS_PER_QUERY) {
+      const batch = distinct.slice(offset, offset + IDS_PER_QUERY);
+      const rows = await this.db.findMany(HEATING_REPORTS_COLLECTION, {
+        where: [{ field: "_id", op: "in", value: batch }],
+        limit: batch.length,
+      });
+      for (const row of rows) {
+        const report = readRecord(row);
+        if (!batch.includes(report.id) || found.has(report.id)) {
+          throw new Error("Unexpected report in heating report ID lookup");
+        }
+        found.set(report.id, report);
+      }
+    }
+    return [...found.values()];
+  }
+
+  /** Complete outage manifests observed in [since, through], newest first, independent of the publisher's date. */
+  async findMunicipalOutageCaptures(since: string, through: string): Promise<{ captures: HeatingReport[]; truncated: boolean }> {
+    const start = timeBound(since, true) + "|";
+    let end = timeBound(through, false) + "|~";
+    const captures: HeatingReport[] = [];
+    let bytes = 0;
+    while (start < end) {
+      const limit = Math.min(CAPTURE_BATCH_SIZE, CAPTURE_LIMIT + 1 - captures.length);
+      const rows = await this.db.findMany(HEATING_REPORTS_COLLECTION, {
+        where: [
+          { field: "byOutageCapture", op: ">=", value: start },
+          { field: "byOutageCapture", op: "<", value: end },
+        ],
+        orderBy: [{ field: "byOutageCapture", direction: "desc" }],
+        limit,
+      });
+      for (const row of rows) {
+        const report = readRecord(row);
+        const key = row.byOutageCapture;
+        if (typeof key !== "string" || key < start || key >= end) {
+          throw new Error("Stored heating report does not match the outage capture range");
+        }
+        bytes += Buffer.byteLength(JSON.stringify(report));
+        if (captures.length === CAPTURE_LIMIT || bytes > CAPTURE_BYTE_LIMIT) {
+          return { captures, truncated: true };
+        }
+        captures.push(report);
+        end = key;
+      }
+      if (rows.length < limit) {
+        break;
+      }
+    }
+    return { captures, truncated: false };
+  }
+
   /** True for a new version. Restoring a missing backend copy keeps the first observation. */
   async saveIfNew(input: ReportInput): Promise<boolean> {
     const record = HeatingReportSchema.parse(input);
@@ -136,6 +219,7 @@ export class HeatingReportsRepository {
     }
     const { payload, ...metadata } = record;
     const byOutage = outageIndex(record);
+    const byOutageCapture = outageCaptureIndex(record);
     const winner = await createOrReadImmutable(this.db, {
       collection: HEATING_REPORTS_COLLECTION,
       id: record.id,
@@ -146,6 +230,7 @@ export class HeatingReportsRepository {
         bySource: record.source + "|" + suffix,
         byDataset: [record.source, record.dataset, suffix].join("|"),
         ...(byOutage && { byOutage }),
+        ...(byOutageCapture && { byOutageCapture }),
       },
       acceptExisting: (stored) => {
         return sameVersion(readRecord(stored), record);
