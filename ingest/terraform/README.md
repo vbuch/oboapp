@@ -200,6 +200,13 @@ Both crawlers connect directly by default. An instance can enable a private HTTP
 
 To rotate the endpoint or credentials, add a version to the same secret. To return to direct access, clear the secret ID and apply Terraform again. After enabling a provider-supported route, compare the scan results with the current notices and confirm that a second scan skips known identifiers. [Mladost verification](https://github.com/oboapp/oboapp/issues/677) · [Pancharevo verification](https://github.com/oboapp/oboapp/issues/687)
 
+### Toplo news vision model
+
+Set `toplo_news_vision_model` to select the image-capable model used by the
+Toplo news slide reader. Terraform passes it as `TOPLO_NEWS_VISION_MODEL` to
+the individual `crawl-toplo-bg-news` job used by the scheduled workflow and to
+the manual `pipeline-all` job. Leaving it empty uses the ingest model.
+
 ### Toplo estimate revision pilot
 
 The pilot defaults to off. To enable it in Sofia, set the fork's GitHub Actions

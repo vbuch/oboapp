@@ -116,7 +116,19 @@ run "private_proxy_only_reaches_selected_district_crawlers" {
   }
 }
 
-run "vision_model_only_reaches_toplo_news" {
+run "vision_model_defaults_to_unset" {
+  command = plan
+
+  assert {
+    condition = alltrue([
+      for job in concat(values(google_cloud_run_v2_job.crawlers), [google_cloud_run_v2_job.pipeline_all, google_cloud_run_v2_job.pipeline_emergent]) :
+      !contains(one(one(job.template).template).containers[0].env[*].name, "TOPLO_NEWS_VISION_MODEL")
+    ])
+    error_message = "Use the ingest model by default for the individual crawlers and manual pipelines."
+  }
+}
+
+run "vision_model_reaches_toplo_news_and_manual_all_pipeline" {
   command = plan
 
   variables {
@@ -130,7 +142,20 @@ run "vision_model_only_reaches_toplo_news" {
         "${name}=${env.value}" if env.name == "TOPLO_NEWS_VISION_MODEL"
       ]
     ]) == ["toplo-bg-news=test-vision-model"]
-    error_message = "Only the news collector should receive the configured vision model."
+    error_message = "Among individual crawler jobs, only Toplo news should receive the configured vision model."
+  }
+
+  assert {
+    condition = [
+      for env in one(one(google_cloud_run_v2_job.pipeline_all.template).template).containers[0].env :
+      env.value if env.name == "TOPLO_NEWS_VISION_MODEL"
+    ] == ["test-vision-model"]
+    error_message = "The manual pipeline-all job must use the configured Toplo news vision model."
+  }
+
+  assert {
+    condition     = !contains(one(one(google_cloud_run_v2_job.pipeline_emergent.template).template).containers[0].env[*].name, "TOPLO_NEWS_VISION_MODEL")
+    error_message = "The emergent pipeline does not run Toplo news and must not receive the override."
   }
 }
 

@@ -756,6 +756,14 @@ resource "google_cloud_run_v2_job" "pipeline_all" {
       containers {
         image = local.full_image_url
         args  = ["pnpm", "run", "prebuilt:pipeline:all"]
+
+        dynamic "env" {
+          for_each = var.toplo_news_vision_model != "" ? [var.toplo_news_vision_model] : []
+          content {
+            name  = "TOPLO_NEWS_VISION_MODEL"
+            value = env.value
+          }
+        }
         
         resources {
           limits = {
