@@ -74,14 +74,20 @@ export interface ImmutableWrite {
   collection: string;
   id: string;
   data: Record<string, unknown>;
-  /** Validate the winning primary row before returning or replicating it. */
+  /** Validate an existing winner before returning or replicating it. */
   acceptExisting: (stored: Record<string, unknown>) => boolean;
+  /** Defaults to exact equality. Compare identity fields for records with mutable
+   * processing state. Existing replica fields are left unchanged on a match.
+   */
+  acceptReplica?: (stored: Record<string, unknown>, winner: Record<string, unknown>) => boolean;
 }
 
 export interface ImmutableWriteResult {
-  /** True when this call created the record on the primary. */
+  /** True when this call won a fresh create. Filling a missing copy returns false. */
   created: boolean;
-  /** The winning primary fields, excluding the adapter's document ID. */
+  /** The accepted fields excluding the adapter's ID. In dual-write mode a matching
+   * Firestore copy supplies the result when allowed mutable state differs.
+   */
   data: Record<string, unknown>;
 }
 
@@ -156,9 +162,9 @@ export interface DbClient {
     id: string,
   ): Promise<string>;
 
-  /** A dual-write backend confirms the winning primary row on its secondary.
-   * Duplicate primaries must pass the caller's version check before mirroring.
-   * Transient storage failures propagate so callers can retry before publishing references.
+  /** Reuse an accepted record from either backend, or atomically elect a new one
+   * through a stable coordinator. Both copies must agree before the call succeeds.
+   * Storage failures propagate so callers can retry before publishing references.
    */
   createImmutableOnBoth?(write: ImmutableWrite): Promise<ImmutableWriteResult>;
 

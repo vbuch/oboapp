@@ -94,7 +94,7 @@ export class HeatingReportsRepository {
     return row && readRecord(row);
   }
 
-  /** Return whether the primary inserted the version after all configured stores confirm it. */
+  /** True for a new version. Restoring a missing backend copy keeps the first observation. */
   async saveIfNew(input: ReportInput): Promise<boolean> {
     const record = HeatingReportSchema.parse(input);
     record.observedAt = new Date(record.observedAt).toISOString();
