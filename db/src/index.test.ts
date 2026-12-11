@@ -76,6 +76,7 @@ describe("createDbFromConfig", () => {
     expect(DualWriteAdapter).not.toHaveBeenCalled();
     expect(db.messages).toBeDefined();
     expect(db.sources).toBeDefined();
+    expect(db.heatingReports).toBeDefined();
     expect(db.sourceSnapshots).toBeDefined();
     expect(db.sourceDailyCounts).toBeDefined();
     expect(db.sourceRevisions).toBeDefined();

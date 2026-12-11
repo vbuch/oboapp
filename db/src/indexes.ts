@@ -91,6 +91,9 @@ export const INDEX_DEFINITIONS: IndexDefinition[] = [
     options: { name: "geoJson_2dsphere", sparse: true },
   },
 
+  { collection: "heatingReports", spec: { bySource: -1 }, options: { name: "bySource" } },
+  { collection: "heatingReports", spec: { byDataset: -1 }, options: { name: "byDataset" } },
+
   // --- sourceSnapshots ---
   {
     collection: "sourceSnapshots",
