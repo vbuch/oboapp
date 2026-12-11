@@ -89,6 +89,18 @@ describe("immutable heating reports in dual-write mode", () => {
     expect(secondary.rows.get(outage.id)).not.toHaveProperty("_id");
   });
 
+  it.each(["firestore", "mongodb"] as const)("recovers the original indexed observation after switching away from %s", async (backend) => {
+    const { failover, primary, secondary } = dualStores(backend);
+    await primary.repo.saveIfNew(slide);
+    expect(await failover.findById(slide.id)).toBeNull();
+
+    const replay = { ...slide, observedAt: "2026-12-11T00:00:00.000Z" };
+    expect(await failover.saveIfNew(replay)).toBe(false);
+    expect(await failover.findById(slide.id)).toEqual(slide);
+    expect(secondary.rows.get(slide.id)).toEqual(primary.rows.get(slide.id));
+    expect((await failover.list({ source: slide.source })).reports).toEqual([slide]);
+  });
+
   it("propagates a failed first mirror and repairs it on retry", async () => {
     const { active, failover, secondary } = dualStores();
     secondary.db.createOne.mockRejectedValueOnce(new Error("replica unavailable"));
@@ -113,7 +125,7 @@ describe("immutable heating reports in dual-write mode", () => {
     await secondary.repo.saveIfNew(conflict);
     for (let attempt = 0; attempt < 2; attempt++) {
       await expect(active.saveIfNew(slide)).rejects.toThrow("different content");
-      expect(await active.findById(slide.id)).toEqual(slide);
+      expect(await active.findById(slide.id)).toBeNull();
       expect(await failover.findById(slide.id)).toEqual(conflict);
     }
   });

@@ -16,7 +16,7 @@ function backend() {
     const row = values.get(id);
     return row ? { ...row, _id: id } : null;
   });
-  return { client: { createOne, findOne } as unknown as DbClient, createOne, findOne };
+  return { client: { createOne, findOne } as unknown as DbClient, createOne, findOne, values };
 }
 
 const write: ImmutableWrite = {
@@ -45,6 +45,52 @@ describe("createOrReadImmutable", () => {
       expect(fields).toEqual(first);
     }
     expect(await replica.findOne(write.collection, write.id)).toEqual({ _id: write.id, ...first });
+  });
+
+  it("elects one claim when concurrent clients have opposite read sources", async () => {
+    const firestore = backend();
+    const mongo = backend();
+    const fromFirestore = new DualWriteAdapter("firestore", firestore.client, mongo.client);
+    const fromMongo = new DualWriteAdapter("mongodb", firestore.client, mongo.client);
+    const results = await Promise.all([
+      createOrReadImmutable(fromMongo, { ...write, data: { image: "image-key", members: ["alpha"] } }),
+      createOrReadImmutable(fromFirestore, { ...write, data: { image: "image-key", members: ["beta"] } }),
+    ]);
+    const winners = results.filter((result) => result.created);
+    expect(winners).toHaveLength(1);
+    expect(results[0].data).toEqual(results[1].data);
+    expect(firestore.values.get(write.id)).toEqual(winners[0].data);
+    expect(mongo.values.get(write.id)).toEqual(winners[0].data);
+  });
+
+  it.each(["firestore", "mongodb"] as const)("preserves the surviving notice and its processing state with %s reads", async (readSource) => {
+    const firestore = backend();
+    const mongo = backend();
+    const client = new DualWriteAdapter(readSource, firestore.client, mongo.client);
+    const surviving = readSource === "firestore" ? mongo : firestore;
+    const missing = readSource === "firestore" ? firestore : mongo;
+    const notice: ImmutableWrite = {
+      collection: "sources",
+      id: "notice",
+      data: { text: "repair finished", processed: false, crawledAt: "new", heatingReportId: "new-report" },
+      acceptExisting: (row) => row.text === "repair finished",
+      acceptReplica: (row, winner) => row.text === winner.text,
+    };
+    const previous = { ...notice.data, processed: true, crawledAt: "old", heatingReportId: "old-report" };
+    await surviving.createOne(notice.collection, previous, notice.id);
+    expect(await createOrReadImmutable(client, notice)).toEqual({ created: false, data: previous });
+    expect(missing.values.get(notice.id)).toEqual(previous);
+
+    const otherState = { ...notice.data, processed: false };
+    missing.values.set(notice.id, otherState);
+    expect((await createOrReadImmutable(client, notice)).created).toBe(false);
+    expect(missing.values.get(notice.id)).toEqual(otherState);
+    expect(surviving.values.get(notice.id)).toEqual(previous);
+
+    missing.values.set(notice.id, { ...otherState, text: "different notice" });
+    await expect(createOrReadImmutable(client, notice)).rejects.toThrow("different content");
+    expect(missing.values.get(notice.id)?.text).toBe("different notice");
+    expect(surviving.values.get(notice.id)).toEqual(previous);
   });
 
   it("propagates read failures on a duplicate and retries against the actual stored record", async () => {
