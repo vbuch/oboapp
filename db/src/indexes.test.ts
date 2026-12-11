@@ -65,6 +65,14 @@ describe("INDEX_DEFINITIONS", () => {
     });
   });
 
+  it("indexes complete municipal team captures by report day", () => {
+    expect(INDEX_DEFINITIONS).toContainEqual({
+      collection: "heatingReports",
+      spec: { byTeamDayCapture: -1 },
+      options: { name: "byTeamDayCapture", sparse: true },
+    });
+  });
+
   it("indexes the latest link decisions for a Toplo incident", () => {
     expect(INDEX_DEFINITIONS).toContainEqual({
       collection: "heatingOutageLinks",

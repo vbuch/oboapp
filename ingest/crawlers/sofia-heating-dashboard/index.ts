@@ -12,7 +12,12 @@ export async function collectDashboard(
   for (const feed of dashboardFeeds) {
     try {
       const response = await fetchMunicipalReport(dashboardUrl(feed), fetcher);
+      // Overlapping runs can finish their writes in a different order than their reads.
+      const sourceReadAt = new Date().toISOString();
       for (const report of parseDashboardFeed(feed, await response.json())) {
+        if (report.capture) {
+          report.payload.sourceReadAt = sourceReadAt;
+        }
         await sink.save(report);
       }
       if (feed === "outages") {

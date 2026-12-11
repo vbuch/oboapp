@@ -1,10 +1,10 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { InvalidHeatingReportQuery, type HeatingReportFilters } from "@oboapp/shared";
 import { GET } from "./route";
 
-const { captureException, getDb, findMessage, findDocument, findLink, list } = vi.hoisted(() => ({
+const { captureException, getDb, findMessage, findDocument, findLink, list, findCapture } = vi.hoisted(() => ({
   captureException: vi.fn(), getDb: vi.fn(), findMessage: vi.fn(),
-  findDocument: vi.fn(), findLink: vi.fn(), list: vi.fn(),
+  findDocument: vi.fn(), findLink: vi.fn(), list: vi.fn(), findCapture: vi.fn(),
 }));
 vi.mock("@sentry/nextjs", () => ({ captureException }));
 vi.mock("@/lib/db", () => ({ getDb }));
@@ -15,6 +15,13 @@ const message = { source: "toplo-bg", locality: "bg.sofia", sourceDocumentId: "s
 const document = { sourceType: message.source, locality: message.locality,
   url: `https://toplo.bg/incidents/${incident}`, timespanStart: "2026-12-11T00:15:00Z" };
 const decision = { status: "matched", startAt: "2026-12-10T22:15:00Z", candidates: [{ outageId: "авария" }] };
+
+const initialCutoff = "2026-12-11T12:00:00.000Z";
+const observation = "2026-12-11T10:00:00.000Z";
+
+function encodeCursor(continuation: string, through = initialCutoff): string {
+  return Buffer.from(JSON.stringify({ through, continuation })).toString("base64url");
+}
 
 function request(id = "aB3xYz12", cursor?: string) {
   const params = new URLSearchParams({ id });
@@ -27,11 +34,18 @@ function request(id = "aB3xYz12", cursor?: string) {
 describe("municipal crew history for a Toplo message", () => {
   beforeEach(() => {
     vi.resetAllMocks();
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(initialCutoff));
     getDb.mockResolvedValue({ messages: { findById: findMessage }, sources: { findById: findDocument },
-      heatingOutageLinks: { findLatestForToplo: findLink }, heatingReports: { list } });
+      heatingOutageLinks: { findLatestForToplo: findLink },
+      heatingReports: { list, findLatestMunicipalTeamCapture: findCapture } });
     findMessage.mockResolvedValue(message);
     findDocument.mockResolvedValue(document);
     findLink.mockResolvedValue(decision);
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
   });
 
   it("validates the message ID before accessing the database", async () => {
@@ -77,44 +91,30 @@ describe("municipal crew history for a Toplo message", () => {
     expect(list).not.toHaveBeenCalled();
   });
 
-  it("returns only members of the latest completed publication per day despite interrupted and corrected reads", async () => {
+  it("uses only the latest completed publication for each day, even when newer rows were written", async () => {
     const payload = { location: " ул. Шипка ", work: "Ремонт", equipment: ["invalid"], zone: {}, private: "omit" };
     const newest = "2026-12-11";
     const previous = "2026-12-10";
     const rows = [
-      { id: "interrupted", reportDate: newest, payload: { work: "Незавършено извличане" } },
-      { id: "first", reportDate: newest, payload },
-      { id: "superseded", reportDate: newest, payload: { work: "Стара версия" } },
-      { id: "second", reportDate: newest, payload: { equipment: "Багер" } },
-      { id: "older", reportDate: previous, payload: { work: "Оглед" } },
+      { id: "interrupted", reportDate: newest, observedAt: observation, payload: { work: "Незавършено извличане" } },
+      { id: "first", reportDate: newest, observedAt: observation, payload },
+      { id: "superseded", reportDate: newest, observedAt: observation, payload: { work: "Стара версия" } },
+      { id: "second", reportDate: newest, observedAt: observation, payload: { equipment: "Багер" } },
+      { id: "older", reportDate: previous, observedAt: observation, payload: { work: "Оглед" } },
     ];
-    list.mockImplementation(({ outageId, reportDate, cursor }: HeatingReportFilters) => {
-      if (outageId) {
-        return { reports: rows, nextCursor: "next-outage-page" };
-      }
-      if (reportDate === newest && !cursor) {
-        return { reports: [{ itemKey: "row:1" }], nextCursor: "next-manifest-page" };
-      }
-      const currentIds = reportDate === newest ? ["first", "second"] : ["older"];
-      return {
-        reports: [
-          { itemKey: "summary", payload: { memberIds: currentIds } },
-          { itemKey: "summary", payload: { memberIds: ["superseded"] } },
-        ],
-        nextCursor: "unneeded-manifest-page",
-      };
+    list.mockResolvedValueOnce({ reports: rows, nextCursor: "next-outage-page" });
+    findCapture.mockImplementation((date: string) => {
+      const memberIds = date === newest ? ["first", "second"] : ["older"];
+      return Promise.resolve({ payload: { memberIds } });
     });
-    const response = await request(undefined, "current-outage-page");
+    const response = await request(undefined, encodeCursor("current-outage-page"));
     expect(response.status).toBe(200);
     expect(findDocument).toHaveBeenCalledExactlyOnceWith("source-id");
     expect(findLink).toHaveBeenCalledExactlyOnceWith(incident, "bg.sofia");
-    const feed = { source: "sofia-heating-dashboard", dataset: "teams" };
-    expect(list).toHaveBeenCalledTimes(4);
-    expect(list).toHaveBeenCalledWith({ ...feed, outageId: "авария", limit: 20, cursor: "current-outage-page" });
-    expect(list).toHaveBeenCalledWith({ ...feed, reportDate: newest, limit: 1 });
-    expect(list).toHaveBeenCalledWith({ ...feed, reportDate: newest, limit: 16, cursor: "next-manifest-page" });
-    expect(list).toHaveBeenCalledWith({ ...feed, reportDate: previous, limit: 1 });
-    expect(await response.json()).toEqual({ history: { nextCursor: "next-outage-page", days: [
+    expect(list).toHaveBeenCalledExactlyOnceWith({ source: "sofia-heating-dashboard", dataset: "teams",
+      outageId: "авария", limit: 20, cursor: "current-outage-page" });
+    expect(findCapture.mock.calls).toEqual([[newest, initialCutoff], [previous, initialCutoff]]);
+    expect(await response.json()).toEqual({ history: { nextCursor: encodeCursor("next-outage-page"), days: [
       { reportDate: "2026-12-11", entries: [
         { id: "first", location: "ул. Шипка", work: "Ремонт", equipment: null },
         { id: "second", location: null, work: null, equipment: "Багер" },
@@ -130,41 +130,62 @@ describe("municipal crew history for a Toplo message", () => {
     "keeps pagination available when the latest complete membership excludes the row or is malformed (%o)",
     async ({ memberIds }) => {
       list.mockResolvedValueOnce({
-        reports: [{ id: "included", reportDate: "2026-12-11", payload: { work: "Оглед" } }],
+        reports: [{ id: "included", reportDate: "2026-12-11", observedAt: observation, payload: { work: "Оглед" } }],
         nextCursor: "more-outage-history",
-      }).mockResolvedValueOnce({
-        reports: [
-          { itemKey: "summary", payload: { memberIds } },
-          { itemKey: "summary", payload: { memberIds: ["included"] } },
-        ],
-        nextCursor: null,
       });
-      expect(await (await request()).json()).toEqual({ history: { days: [], nextCursor: "more-outage-history" } });
-      expect(list).toHaveBeenCalledTimes(2);
+      findCapture.mockResolvedValueOnce({ payload: { memberIds } });
+      expect(await (await request()).json()).toEqual({ history: { days: [], nextCursor: encodeCursor("more-outage-history") } });
+      expect(list).toHaveBeenCalledOnce();
+      expect(findCapture).toHaveBeenCalledExactlyOnceWith("2026-12-11", initialCutoff);
     },
   );
 
-  it("bounds the search and hides unconfirmed assignments when no completed team report is found", async () => {
-    let page = 0;
-    list.mockImplementation(({ outageId }: HeatingReportFilters) => {
-      if (outageId) {
-        return { reports: [{ id: "orphan", reportDate: "2026-12-11", payload: { work: "Ремонт" } }], nextCursor: null };
+  it("keeps the first page publication when a correction arrives before loading more", async () => {
+    const correctionAt = "2026-12-11T15:00:00.000Z";
+    const day = "2026-12-11";
+    const original = { id: "original", reportDate: day, observedAt: observation, payload: { work: "Оглед" } };
+    const remaining = { ...original, id: "remaining", payload: { work: "Ремонт" } };
+    const corrected = { ...original, id: "corrected", observedAt: correctionAt };
+    list.mockImplementation(({ cursor }: HeatingReportFilters) => {
+      if (cursor) {
+        return { reports: [corrected, remaining], nextCursor: null };
       }
-      page++;
-      return { reports: [{ itemKey: "row:1" }], nextCursor: `manifest-page-${page}` };
+      return { reports: [corrected, original], nextCursor: "next-outage-page" };
     });
-    expect(await (await request()).json()).toEqual({ history: null });
-    expect(page).toBe(5);
+    findCapture.mockImplementation((_day: string, through: string) => {
+      return { payload: { memberIds: through < correctionAt ? ["original", "remaining"] : ["corrected"] } };
+    });
+
+    const first = await (await request()).json();
+    expect(first.history.days[0].entries.map(({ id }: { id: string }) => id)).toEqual(["original"]);
+    vi.setSystemTime(new Date(correctionAt));
+    const older = await (await request(undefined, first.history.nextCursor)).json();
+    expect(older.history.days[0].entries.map(({ id }: { id: string }) => id)).toEqual(["remaining"]);
+    const fresh = await (await request()).json();
+    expect(fresh.history.days[0].entries.map(({ id }: { id: string }) => id)).toEqual(["corrected"]);
+    expect(findCapture.mock.calls).toEqual([[day, initialCutoff], [day, initialCutoff], [day, correctionAt]]);
   });
 
-  it.each(["", "=", "a".repeat(513)])("rejects malformed or oversized cursors before database access", async (cursor) => {
-    expect((await request(undefined, cursor)).status).toBe(400);
-    expect(getDb).not.toHaveBeenCalled();
+  it("hides unconfirmed assignments when there is no completed team report", async () => {
+    list.mockResolvedValueOnce({
+      reports: [{ id: "orphan", reportDate: "2026-12-11", observedAt: observation, payload: { work: "Ремонт" } }],
+      nextCursor: null,
+    });
+    findCapture.mockResolvedValueOnce(null);
+    expect(await (await request()).json()).toEqual({ history: null });
+    expect(findCapture).toHaveBeenCalledExactlyOnceWith("2026-12-11", initialCutoff);
   });
+
+  it.each(["", "=", "a".repeat(769), "plain", encodeCursor("cursor", "wrong")])(
+    "rejects malformed or oversized cursors before database access (%s)", async (cursor) => {
+      expect((await request(undefined, cursor)).status).toBe(400);
+      expect(getDb).not.toHaveBeenCalled();
+    },
+  );
 
   it("rechecks the latest match and binds each cursor request to its municipal outage", async () => {
     list.mockRejectedValue(new InvalidHeatingReportQuery("Cursor belongs to the previous outage"));
-    const response = await request(undefined, "oldCursor");
+    const response = await request(undefined, encodeCursor("oldCursor"));
     expect(response.status).toBe(400);
     expect(findLink).toHaveBeenCalledExactlyOnceWith(incident, "bg.sofia");
     expect(list).toHaveBeenCalledExactlyOnceWith({ source: "sofia-heating-dashboard", dataset: "teams",
@@ -174,9 +195,9 @@ describe("municipal crew history for a Toplo message", () => {
 
   it("can continue past an empty display page without treating it as a revoked match", async () => {
     list.mockResolvedValue({ reports: [], nextCursor: "older" });
-    expect(await (await request()).json()).toEqual({ history: { days: [], nextCursor: "older" } });
+    expect(await (await request()).json()).toEqual({ history: { days: [], nextCursor: encodeCursor("older") } });
     list.mockResolvedValue({ reports: [], nextCursor: null });
-    expect(await (await request(undefined, "older")).json()).toEqual({ history: { days: [], nextCursor: null } });
+    expect(await (await request(undefined, encodeCursor("older"))).json()).toEqual({ history: { days: [], nextCursor: null } });
   });
 
   it("uses the summer clock and leaves an empty crew history absent", async () => {

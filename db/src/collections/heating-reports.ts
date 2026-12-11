@@ -76,7 +76,20 @@ function outageCaptureIndex(report: HeatingReport): string | undefined {
   return report.observedAt + "|" + report.id;
 }
 
-function timeBound(value: string, lower: boolean): string {
+function teamDayCaptureIndex(report: HeatingReport): string | undefined {
+  if (report.source !== "sofia-heating-dashboard" || report.dataset !== "teams" || report.itemKey !== "summary") {
+    return undefined;
+  }
+  captureMemberIds.parse(report.payload.memberIds);
+  const readAt = report.payload.sourceReadAt;
+  const sourceReadAt = readAt === undefined ? report.observedAt : timeBound(readAt, true);
+  if (sourceReadAt > report.observedAt) {
+    throw new Error("Crew capture source read time is later than its publication");
+  }
+  return [report.reportDate, sourceReadAt, report.observedAt, report.id].join("|");
+}
+
+function timeBound(value: unknown, lower: boolean): string {
   const validated = observationTime.parse(value);
   let millis = Date.parse(validated);
   // Stored observations have millisecond precision. Round a finer lower bound up.
@@ -133,6 +146,7 @@ function readRecord(row: Record<string, unknown>): HeatingReport {
     row.byDataset !== [record.source, record.dataset, suffix].join("|") ||
     (row.byOutage !== undefined && row.byOutage !== outageIndex(record)) ||
     (row.byOutageCapture !== undefined && row.byOutageCapture !== outageCaptureIndex(record)) ||
+    (row.byTeamDayCapture !== undefined && row.byTeamDayCapture !== teamDayCaptureIndex(record)) ||
     (row._id !== undefined && row._id !== record.id)
   ) {
     throw new Error("Stored heating report does not match its index");
@@ -209,6 +223,40 @@ export class HeatingReportsRepository {
     return { captures, truncated: false };
   }
 
+  /** Latest complete crew manifest by source read time, optionally published at or before through. */
+  async findLatestMunicipalTeamCapture(reportDate: string, through?: string): Promise<HeatingReport | null> {
+    const prefix = HeatingReportDateSchema.parse(reportDate) + "|";
+    const asOf = through === undefined ? undefined : timeBound(through, false);
+    let end = asOf === undefined ? prefix + "~" : prefix + asOf + "|~";
+    let limit = 1;
+    for (;;) {
+      const rows = await this.db.findMany(HEATING_REPORTS_COLLECTION, {
+        where: [
+          { field: "byTeamDayCapture", op: ">=", value: prefix },
+          { field: "byTeamDayCapture", op: "<", value: end },
+        ],
+        orderBy: [{ field: "byTeamDayCapture", direction: "desc" }],
+        limit,
+      });
+      for (const row of rows) {
+        const report = readRecord(row);
+        const key = row.byTeamDayCapture;
+        if (typeof key !== "string" || key < prefix || key >= end) {
+          throw new Error("Stored heating report does not match the crew capture range");
+        }
+        // A source read can finish saving after a cursor's publication cutoff.
+        if (asOf === undefined || report.observedAt <= asOf) {
+          return report;
+        }
+        end = key;
+      }
+      if (rows.length < limit) {
+        return null;
+      }
+      limit = READ_BATCH_SIZE;
+    }
+  }
+
   /** True for a new version. Restoring a missing backend copy keeps the first observation. */
   async saveIfNew(input: ReportInput): Promise<boolean> {
     const record = HeatingReportSchema.parse(input);
@@ -220,6 +268,7 @@ export class HeatingReportsRepository {
     const { payload, ...metadata } = record;
     const byOutage = outageIndex(record);
     const byOutageCapture = outageCaptureIndex(record);
+    const byTeamDayCapture = teamDayCaptureIndex(record);
     const winner = await createOrReadImmutable(this.db, {
       collection: HEATING_REPORTS_COLLECTION,
       id: record.id,
@@ -231,6 +280,7 @@ export class HeatingReportsRepository {
         byDataset: [record.source, record.dataset, suffix].join("|"),
         ...(byOutage && { byOutage }),
         ...(byOutageCapture && { byOutageCapture }),
+        ...(byTeamDayCapture && { byTeamDayCapture }),
       },
       acceptExisting: (stored) => {
         return sameVersion(readRecord(stored), record);
