@@ -37,6 +37,13 @@ function setup() {
       return row ? { ...row, _id: id } : null;
     }),
     findMany: vi.fn(async (_collection: string, options: FindManyOptions) => {
+      const membership = options.where?.[0];
+      if (membership?.field === "_id" && membership.op === "in" && Array.isArray(membership.value)) {
+        const ids = new Set(membership.value);
+        return [...rows].filter(([id]) => ids.has(id)).map(([id, row]) => {
+          return { ...row, _id: id };
+        });
+      }
       const field = options.orderBy?.[0].field ?? "";
       const [lower, upper] = options.where ?? [];
       expect(options.orderBy).toEqual([{ field, direction: "desc" }]);
@@ -242,6 +249,91 @@ describe("HeatingReportsRepository", () => {
     const oldCursor = unfiltered.nextCursor ?? "";
     expect(JSON.parse(Buffer.from(oldCursor, "base64url").toString("utf8"))).toHaveLength(4);
     await expect(repo.list({ ...day, cursor: oldCursor })).rejects.toThrow("Invalid cursor");
+  });
+
+  it("finds complete municipal captures at both observation boundaries regardless of publisher day", async () => {
+    const { repo, rows } = setup();
+    const since = "2026-12-11T00:00:00.000Z";
+    const through = "2026-12-11T12:00:00.000Z";
+    const capture = { ...outage, reportDate: "2026-12-08", itemKey: "summary", payload: { memberIds: [] } };
+    for (const [id, observedAt] of [
+      ["early", "2026-12-10T23:59:59.999Z"], ["first", since], ["last-a", through],
+      ["last-z", through], ["late", "2026-12-11T12:00:00.001Z"],
+    ]) {
+      await repo.saveIfNew({ ...capture, id, observedAt });
+    }
+    await repo.saveIfNew({ ...slide, itemKey: "summary", observedAt: through, payload: { memberIds: [] } });
+    await repo.saveIfNew({ ...capture, dataset: "teams", id: "team", observedAt: through });
+    await repo.saveIfNew({ ...outage, itemKey: "row:member", observedAt: through });
+    expect(rows.get("team")).not.toHaveProperty("byOutageCapture");
+    expect(rows.get(slide.id)).not.toHaveProperty("byOutageCapture");
+    expect(rows.get(outage.id)).not.toHaveProperty("byOutageCapture");
+    await expect(repo.saveIfNew({ ...capture, id: "unfinished", payload: {} })).rejects.toThrow();
+    await expect(repo.saveIfNew({ ...capture, id: "invalid-list", payload: { memberIds: ["../x"] } })).rejects.toThrow();
+    const result = await repo.findMunicipalOutageCaptures("2026-12-11T02:00:00+02:00", through);
+    expect(result.truncated).toBe(false);
+    expect(result.captures.map(({ id }) => id)).toEqual(["last-z", "last-a", "first"]);
+    const narrow = await repo.findMunicipalOutageCaptures("2026-12-11T00:00:00.0001Z", "2026-12-11T12:00:00.0001Z");
+    expect(narrow.captures.map(({ id }) => id)).toEqual(["last-z", "last-a"]);
+    await expect(repo.findMunicipalOutageCaptures("not an instant", through)).rejects.toThrow();
+
+    const alien = rows.get(slide.id);
+    if (!alien) {
+      throw new Error("Missing test slide");
+    }
+    alien.byOutageCapture = through + "|" + slide.id;
+    await expect(repo.findMunicipalOutageCaptures(since, through)).rejects.toThrow("index");
+  });
+
+  it("bounds capture reads and reports truncation before incomplete history can be used", async () => {
+    const { repo, rows, db } = setup();
+    const capture = { ...outage, id: "base", itemKey: "summary", payload: { memberIds: [] } };
+    await repo.saveIfNew(capture);
+    const entry = rows.get("base");
+    if (!entry) {
+      throw new Error("Missing test capture");
+    }
+    rows.clear();
+    for (let i = 0; i < 2001; i++) {
+      const id = "capture-" + String(i).padStart(4, "0");
+      const suffix = [capture.reportDate, capture.observedAt, id].join("|");
+      rows.set(id, {
+        ...entry, id, bySource: capture.source + "|" + suffix,
+        byDataset: [capture.source, capture.dataset, suffix].join("|"),
+        byOutageCapture: capture.observedAt + "|" + id,
+      });
+    }
+    const query = () => repo.findMunicipalOutageCaptures(capture.observedAt, capture.observedAt);
+    const overflow = await query();
+    expect(overflow.truncated).toBe(true);
+    expect(overflow.captures).toHaveLength(2000);
+    expect(overflow.captures.at(-1)?.id).toBe("capture-0001");
+    expect(db.findMany.mock.calls.every(([, options]) => (options.limit ?? 0) <= 64)).toBe(true);
+    rows.delete("capture-0000");
+    expect((await query()).truncated).toBe(false);
+  });
+
+  it("batches requested member IDs, validates each returned document, and omits missing IDs", async () => {
+    const { repo, db, rows } = setup();
+    const ids = Array.from({ length: 61 }, (_, i) => "member-" + i);
+    for (const id of ids) {
+      await repo.saveIfNew({ ...outage, id });
+    }
+    await repo.saveIfNew(slide);
+    expect(await repo.findByIds([])).toEqual([]);
+    expect(db.findMany).not.toHaveBeenCalled();
+    const members = await repo.findByIds([...ids, ids[1], "missing"]);
+    expect(members.map(({ id }) => id).sort()).toEqual([...ids].sort());
+    expect(db.findMany.mock.calls.map(([, options]) => options.limit)).toEqual([30, 30, 2]);
+    await expect(repo.findByIds(["bad/id"])).rejects.toThrow();
+    const stored = rows.get(slide.id);
+    if (!stored) {
+      throw new Error("Missing test slide");
+    }
+    db.findMany.mockResolvedValueOnce([stored]);
+    await expect(repo.findByIds([ids[0]])).rejects.toThrow("Unexpected report");
+    rows.set(ids[0], { ...stored, id: ids[0] });
+    await expect(repo.findByIds([ids[0]])).rejects.toThrow("index");
   });
 
   it("rejects a stored outage index that disagrees with the original payload", async () => {

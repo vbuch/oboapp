@@ -57,6 +57,14 @@ describe("INDEX_DEFINITIONS", () => {
     });
   });
 
+  it("indexes municipal outage capture times", () => {
+    expect(INDEX_DEFINITIONS).toContainEqual({
+      collection: "heatingReports",
+      spec: { byOutageCapture: -1 },
+      options: { name: "byOutageCapture", sparse: true },
+    });
+  });
+
   it("indexes the latest link decisions for a Toplo incident", () => {
     expect(INDEX_DEFINITIONS).toContainEqual({
       collection: "heatingOutageLinks",
