@@ -20,6 +20,8 @@ import {
   MessageResponseSchema,
   ErrorResponseSchema,
 } from "../schema/response";
+import { HeatingReportsQuerySchema } from "@oboapp/shared";
+import { HeatingReportsResponseSchema } from "../schema/heating-reports";
 import { getMaxMessagesLimit } from "../lib/messages-limit-config";
 
 const compareStrings = (left: string, right: string): number => {
@@ -408,6 +410,23 @@ function buildOpenApiSpec(): OpenAPIObject {
         description: "Server error",
         content: { "application/json": { schema: errorResponse } },
       },
+    },
+  });
+
+  const heatingResponse = registry.register("V1HeatingReportsResponse", HeatingReportsResponseSchema);
+  registry.registerPath({
+    method: "get",
+    path: "/v1/heating-reports",
+    security: [{ ApiKeyAuth: [] }],
+    description: "Independent versioned observations by source in Sofia. Supply id for a single immutable version from the requested source. Order is descending by reportDate, observedAt and id. Follow nextCursor with the same filters until null, even when a page has fewer rows than limit.",
+    request: { query: HeatingReportsQuerySchema },
+    responses: {
+      200: { description: "Observations and continuation cursor", content: { "application/json": { schema: heatingResponse } } },
+      400: { description: "Invalid filters or cursor", content: { "application/json": { schema: errorResponse } } },
+      401: { description: "Missing or invalid API key", content: { "application/json": { schema: errorResponse } } },
+      404: { description: "Source unavailable in this locality", content: { "application/json": { schema: errorResponse } } },
+      429: { description: "Rate limit exceeded", headers: { "Retry-After": retryAfterHeader }, content: { "application/json": { schema: errorResponse } } },
+      500: { description: "Storage or configuration failure", content: { "application/json": { schema: errorResponse } } },
     },
   });
 
