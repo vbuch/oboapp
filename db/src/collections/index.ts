@@ -1,3 +1,7 @@
+export {
+  HEATING_REPORTS_COLLECTION,
+  HeatingReportsRepository,
+} from "./heating-reports";
 export { MessagesRepository, MESSAGES_COLLECTION } from "./messages";
 export { SourcesRepository, SOURCES_COLLECTION } from "./sources";
 export {

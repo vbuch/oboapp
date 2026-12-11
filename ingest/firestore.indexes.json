@@ -198,5 +198,7 @@
       ]
     }
   ],
-  "fieldOverrides": []
+  "fieldOverrides": [
+    { "collectionGroup": "heatingReports", "fieldPath": "payloadJson", "indexes": [] }
+  ]
 }
