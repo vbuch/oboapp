@@ -35,6 +35,8 @@ run "sofia_instance_defaults_preserve_selected_sources_and_resources" {
       sofia                  = "sofia-bg"
       sofiyska-voda          = "sofiyska-voda"
       toplo                  = "toplo-bg"
+      sofia-heating-bulletin = "sofia-heating-bulletin"
+      sofia-heating-dashboard = "sofia-heating-dashboard"
       erm-zapad              = "erm-zapad"
       mladost                = "mladost-bg"
       studentski             = "studentski-bg"
@@ -65,7 +67,7 @@ run "sofia_instance_defaults_preserve_selected_sources_and_resources" {
       one(one(job.template).template).containers[0].args == tolist([
         "pnpm", "run", "prebuilt:crawl", "--source", local.crawlers[name].source
       ]) &&
-      one(one(job.template).template).containers[0].resources[0].limits.memory == (contains(["sofiyska-voda", "toplo", "erm-zapad", "nimh-severe-weather"], name) ? "512Mi" : "1Gi")
+      one(one(job.template).template).containers[0].resources[0].limits.memory == (contains(["sofiyska-voda", "toplo", "erm-zapad", "nimh-severe-weather", "sofia-heating-bulletin", "sofia-heating-dashboard"], name) ? "512Mi" : "1Gi")
     ])
     error_message = "The Sofia instance must retain existing Cloud Run names, source arguments, timeouts and memory limits."
   }
@@ -146,6 +148,8 @@ run "full_sofia_example_preserves_deployed_identities_and_resources" {
       sofia                  = "sofia-bg"
       sofiyska-voda          = "sofiyska-voda"
       toplo                  = "toplo-bg"
+      sofia-heating-bulletin = "sofia-heating-bulletin"
+      sofia-heating-dashboard = "sofia-heating-dashboard"
       erm-zapad              = "erm-zapad"
       mladost                = "mladost-bg"
       studentski             = "studentski-bg"
@@ -178,7 +182,7 @@ run "full_sofia_example_preserves_deployed_identities_and_resources" {
         "pnpm", "run", "prebuilt:crawl", "--source", local.crawlers[name].source
       ]) &&
       one(one(job.template).template).containers[0].resources[0].limits.memory == (
-        contains(["sofiyska-voda", "toplo", "erm-zapad", "nimh-severe-weather", "sensor-community"], name) ? "512Mi" : "1Gi"
+        contains(["sofiyska-voda", "toplo", "erm-zapad", "nimh-severe-weather", "sofia-heating-bulletin", "sofia-heating-dashboard", "sensor-community"], name) ? "512Mi" : "1Gi"
       )
     ])
     error_message = "Source job JSON must keep existing Cloud Run names, source arguments, timeouts and memory limits."

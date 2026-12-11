@@ -133,5 +133,17 @@
     "memory": "1Gi",
     "timeout": "1800s",
     "description": "Crawl SDVR news"
+  },
+  "sofia-heating-bulletin": {
+    "source": "sofia-heating-bulletin",
+    "memory": "512Mi",
+    "timeout": "1800s",
+    "description": "Municipal heating crisis bulletin"
+  },
+  "sofia-heating-dashboard": {
+    "source": "sofia-heating-dashboard",
+    "memory": "512Mi",
+    "timeout": "1800s",
+    "description": "Municipal heating dashboard datasets"
   }
 }

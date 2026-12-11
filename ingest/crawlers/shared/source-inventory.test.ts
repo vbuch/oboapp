@@ -8,6 +8,7 @@ const sources = [
   "nadezhda-org", "nimh-severe-weather", "raioniskar-bg", "rayon-ilinden-bg", "rayon-oborishte-bg",
   "rayon-pancharevo-bg", "sdvr-mvr-bg", "sensor-community", "serdika-egov-bg", "so-slatina-org",
   "sofia-bg", "sofia-capital-of-sport", "sofiyska-voda", "sredec-sofia-org", "studentski-bg",
+  "sofia-heating-bulletin", "sofia-heating-dashboard",
   "toplo-bg", "triaditsa-org", "vrabnitsa-org",
 ];
 
