@@ -40,6 +40,13 @@ describe("selected source configuration", () => {
     }))).toThrow("Catalog source legacy-water has no source package dependency");
   });
 
+  it("accepts an explicitly local source with its own entrypoint and job", () => {
+    const catalog = [{ ...metadata, implementation: "local" as const }];
+    expect(() => validateSourceSelection(selection({ catalog, packages: [] }))).not.toThrow();
+    expect(() => validateSourceSelection(selection({ catalog }))).toThrow("also has a provider package");
+    expect(() => validateSourceSelection(selection({ catalog, packages: [], entrypointIds: [] }))).toThrow("no crawler entrypoint");
+  });
+
   it("allows a package to support more localities than the instance selects", () => {
     expect(() => validateSourceSelection(selection({
       packages: [{

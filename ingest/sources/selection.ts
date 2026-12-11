@@ -1,5 +1,7 @@
 import type { SourceMetadata } from "@oboapp/source-sdk";
 
+type CatalogSource = SourceMetadata & { readonly implementation?: "local" };
+
 export interface InstalledSourcePackage {
   name: string;
   version: string;
@@ -12,7 +14,7 @@ export interface SourceJob {
 }
 
 export interface SourceSelection {
-  catalog: readonly SourceMetadata[];
+  catalog: readonly CatalogSource[];
   packages: readonly InstalledSourcePackage[];
   retainedUnselectedPackages?: readonly string[];
   entrypointIds: readonly string[];
@@ -66,7 +68,7 @@ function validatePackageMetadata(
 }
 
 function validateRetainedPackages(
-  catalog: ReadonlyMap<string, SourceMetadata>,
+  catalog: ReadonlyMap<string, CatalogSource>,
   packages: readonly InstalledSourcePackage[],
   retainedNames: readonly string[],
   errors: string[],
@@ -89,7 +91,7 @@ function validateRetainedPackages(
 }
 
 function validatePackages(
-  catalog: ReadonlyMap<string, SourceMetadata>,
+  catalog: ReadonlyMap<string, CatalogSource>,
   packages: readonly InstalledSourcePackage[],
   retainedNames: readonly string[],
   errors: string[],
@@ -112,17 +114,21 @@ function validatePackages(
       }
       continue;
     }
-    validatePackageMetadata(source, selected, errors);
+    if (source.implementation === "local") {
+      errors.push(`Local source ${source.id} also has a provider package`);
+    } else {
+      validatePackageMetadata(source, selected, errors);
+    }
   }
-  for (const id of catalog.keys()) {
-    if (!packagedIds.has(id)) {
+  for (const { id, implementation } of catalog.values()) {
+    if (implementation !== "local" && !packagedIds.has(id)) {
       errors.push(`Catalog source ${id} has no source package dependency`);
     }
   }
 }
 
 function validateLocalityJobs(
-  catalog: ReadonlyMap<string, SourceMetadata>,
+  catalog: ReadonlyMap<string, CatalogSource>,
   locality: string,
   jobs: Readonly<Record<string, SourceJob>>,
   jobKeys: Set<string>,
@@ -153,7 +159,7 @@ function validateLocalityJobs(
 }
 
 function validateJobs(
-  catalog: ReadonlyMap<string, SourceMetadata>,
+  catalog: ReadonlyMap<string, CatalogSource>,
   jobsByLocality: SourceSelection["jobsByLocality"],
   errors: string[],
 ): void {
@@ -173,7 +179,7 @@ function validateJobs(
 /** Check the instance selection without loading source runtimes or the database. */
 export function validateSourceSelection(selection: SourceSelection): void {
   const errors: string[] = [];
-  const catalog = new Map<string, SourceMetadata>();
+  const catalog = new Map<string, CatalogSource>();
   const entrypoints = new Set(selection.entrypointIds);
   for (const source of selection.catalog) {
     if (catalog.has(source.id)) {
