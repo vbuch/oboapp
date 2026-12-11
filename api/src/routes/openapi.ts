@@ -435,7 +435,7 @@ function buildOpenApiSpec(): OpenAPIObject {
     method: "get",
     path: "/v1/heating-links",
     security: [{ ApiKeyAuth: [] }],
-    description: "Latest address-and-start matching decision for a Sofia Toplo ContentItemId. A matched decision includes the municipal outage ID for crew history. Review decisions are ambiguous, and null means no decision is available.",
+    description: "Latest address-and-start matching decision for a Sofia Toplo ContentItemId. A matched decision includes the municipal outage ID for crew history. Review decisions require confirmation, and null means no decision is available.",
     request: { query: HeatingLinksQuerySchema },
     responses: {
       200: { description: "Latest decision or null", content: { "application/json": { schema: heatingLinks } } },

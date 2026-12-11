@@ -53,8 +53,16 @@ function testStorage() {
       truncated: false,
     };
   });
-  const list = vi.fn(async (): Promise<{ reports: HeatingReport[]; nextCursor: string | null }> => {
-    return { reports, nextCursor: null };
+  const findMunicipalOutageCaptures = vi.fn(async (since: string, through: string) => {
+    return {
+      captures: reports.filter(({ itemKey, observedAt }) => {
+        return itemKey === "summary" && observedAt >= since && observedAt <= through;
+      }),
+      truncated: false,
+    };
+  });
+  const findByIds = vi.fn(async (ids: readonly string[]) => {
+    return reports.filter(({ id }) => ids.includes(id));
   });
   const findLatestForToplo = vi.fn(async (id: string) => decisions.get(id) ?? null);
   const save = vi.fn(async (link: HeatingOutageLink) => {
@@ -63,10 +71,10 @@ function testStorage() {
   });
   const db = {
     sourceSnapshots: { findRange },
-    heatingReports: { list },
+    heatingReports: { findMunicipalOutageCaptures, findByIds },
     heatingOutageLinks: { save, findLatestForToplo },
   } as unknown as OboDb;
-  return { db, save, decisions, reports, snapshots, findRange, list };
+  return { db, save, decisions, reports, snapshots, findRange, findMunicipalOutageCaptures, findByIds };
 }
 
 describe("reconciling municipal heating links", () => {
@@ -102,6 +110,23 @@ describe("reconciling municipal heating links", () => {
     expect(decisions.get("late-item")?.status).toBe("review");
   });
 
+  it("keeps historical ambiguity when one contender falls outside a later scan window", async () => {
+    const { db, save, decisions, snapshots, reports } = testStorage();
+    snapshots.push(snapshot("2026-12-10T18:00:00.000Z", [{ ...incident, id: "older-contender" }, incident]));
+    await reconcileHeatingLinks(db, { now, apply: true });
+    expect(decisions.get(incident.id)?.status).toBe("review");
+    snapshots.push(snapshot("2026-12-11T13:00:00.000Z", [incident]));
+    const later = { now: new Date("2026-12-11T14:00:00.000Z"), days: 1 };
+    // The municipal capture is still in range, but the other Toplo capture aged out.
+    reports[0] = { ...capture, observedAt: "2026-12-11T10:01:00.000Z" };
+    expect(await reconcileHeatingLinks(db, later))
+      .toMatchObject({ matched: 0, review: 1, heldForReview: 1 });
+    expect(await reconcileHeatingLinks(db, { ...later, apply: true }))
+      .toMatchObject({ matched: 0, review: 1, heldForReview: 1, saved: 0 });
+    expect(save).toHaveBeenCalledTimes(2);
+    expect(decisions.get(incident.id)?.status).toBe("review");
+  });
+
   it("replays the exact prior decision to repair its mirror without adding history", async () => {
     const { db, save, decisions } = testStorage();
     await reconcileHeatingLinks(db, { now, apply: true });
@@ -114,23 +139,43 @@ describe("reconciling municipal heating links", () => {
     expect(save).toHaveBeenCalledTimes(2);
   });
 
-  it("uses only complete municipal captures and refuses to publish a partial Toplo window", async () => {
-    const { db, reports, findRange, save } = testStorage();
+  it("uses only complete municipal captures and refuses to publish a partial history", async () => {
+    const { db, reports, findRange, findMunicipalOutageCaptures, save } = testStorage();
     reports[0] = { ...capture, payload: { memberIds: ["missing-outage"] } };
     await expect(reconcileHeatingLinks(db, { now, apply: true })).rejects.toThrow("missing or inconsistent evidence");
     reports[0] = capture;
-    findRange.mockResolvedValueOnce({ snapshots: [], truncated: true });
-    await expect(reconcileHeatingLinks(db, { now, apply: true })).rejects.toThrow("truncated");
+    findMunicipalOutageCaptures.mockResolvedValueOnce({ captures: [capture], truncated: true });
+    await expect(reconcileHeatingLinks(db, { now, apply: true })).rejects.toThrow("reconciliation limit");
+    findRange.mockResolvedValue({ snapshots: [], truncated: true });
+    await expect(reconcileHeatingLinks(db, { now, apply: true, days: 1 })).rejects.toThrow("truncated");
     expect(save).not.toHaveBeenCalled();
   });
 
-  it("fetches municipal cursor pages to find complete membership without treating orphan rows as contenders", async () => {
-    const { db, list } = testStorage();
+  it("reads every Toplo capture at the 32-per-day cadence and subdivides a truncated slice", async () => {
+    const { db, snapshots, findRange } = testStorage();
+    const busyHistory = Array.from({ length: 14 * 32 }, (_, index) => {
+      const observedAt = new Date(Date.UTC(2026, 10, 28 + Math.floor(index / 32), 5, (index % 32) * 30)).toISOString();
+      return snapshot(observedAt, [incident]);
+    });
+    snapshots.splice(0, 1, ...busyHistory);
+    findRange.mockImplementation(async (_source, _locality, after, through) => {
+      const inRange = snapshots.filter(({ observedAt }) => observedAt > after && observedAt <= through);
+      return { snapshots: inRange.slice(0, 128), truncated: inRange.length > 128 };
+    });
+    expect(await reconcileHeatingLinks(db, { now: new Date("2026-12-11T21:30:00.000Z"), days: 14 }))
+      .toMatchObject({ snapshots: 448, matched: 1 });
+    expect(findRange.mock.calls.length).toBeGreaterThan(2);
+  });
+
+  it("uses a capture by observation time even when its report date and member observations are older", async () => {
+    const { db, reports, snapshots, findMunicipalOutageCaptures, findByIds } = testStorage();
     const orphan = { ...outage, id: "orphan", payload: { ...outage.payload, id: "other-id" } };
-    list.mockResolvedValueOnce({ reports: [capture, orphan], nextCursor: "page2" })
-      .mockResolvedValueOnce({ reports: [outage], nextCursor: null });
-    expect(await reconcileHeatingLinks(db, { now })).toMatchObject({ municipalOutages: 1, matched: 1 });
-    expect(list).toHaveBeenLastCalledWith(expect.objectContaining({ cursor: "page2" }));
+    reports[0] = { ...capture, observedAt: "2026-12-11T10:01:00.000Z" };
+    reports.push(orphan);
+    snapshots.push(snapshot("2026-12-11T11:00:00.000Z", [incident]));
+    expect(await reconcileHeatingLinks(db, { now, days: 1 })).toMatchObject({ municipalOutages: 1, matched: 1 });
+    expect(findMunicipalOutageCaptures).toHaveBeenCalledWith("2026-12-10T22:00:00.000Z", now.toISOString());
+    expect(findByIds).toHaveBeenCalledWith([outage.id]);
   });
 
   it("does not revoke a historical match when its municipal outage is outside the evaluation", async () => {

@@ -117,13 +117,14 @@ Address-level restorations and individual local bulletin articles are also queue
 for normal OboApp message processing. The existing `toplo-bg` incident listing and
 its snapshots continue independently.
 
-After a successful dashboard collection, the matcher checks the last 90 Sofia
-calendar days of complete outage captures and Toplo incident snapshots. It uses
-the numbered worksite and exact published start. Matching an address on both
+After a complete municipal outage capture, the matcher checks the last 90 Sofia
+calendar days of outage captures and Toplo incident snapshots by collection time.
+It uses the numbered worksite and exact published start. Matching an address on both
 sides requires consistent entrance details and a unique candidate in each
 direction. Other address overlaps or competing matches are recorded for review.
-Each decision keeps its source evidence. Crew assignments continue to use the
-municipality's outage ID and publication date.
+A case already sent to review stays there when a later scan loses a contender.
+Each decision keeps its source evidence. The message view uses the latest
+completed municipal team report for each date and follows the published outage ID.
 
 To inspect links for an existing archive, run a dry run in the intended
 environment and review the JSON output before applying.
@@ -134,7 +135,7 @@ pnpm --dir ingest exec tsx scripts/reconcile-heating-links.ts --days=90 --apply
 ```
 
 The command reads retained complete captures, including past outages. Missing
-municipal members or a truncated query prevent the run from writing decisions.
+municipal members or a history window that cannot be read in full prevent the run from writing decisions.
 It reports matches, unresolved candidates, and input coverage in dry-run mode.
 
 ## Instance selection and deployment

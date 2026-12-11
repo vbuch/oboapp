@@ -18,8 +18,9 @@ const municipality = "sofia-heating-dashboard";
 const toplo = "toplo-bg";
 const ruleVersion = 1;
 const dayMs = 24 * 60 * 60 * 1000;
-const maxOutagePages = 200;
+const initialToploWindowMs = 7 * dayMs;
 const maxCaptureMembers = 1000;
+const maxOutageMembers = 20_000;
 export const defaultHeatingLinkDays = 90;
 
 type LinkStorage = Pick<OboDb, "sourceSnapshots" | "heatingReports" | "heatingOutageLinks">
@@ -36,6 +37,17 @@ interface MunicipalOutage {
   capture: HeatingReport;
 }
 
+interface ToploObservation {
+  observedAt: string;
+  incident: NonNullable<SourceSnapshot["incidents"]>[number];
+}
+
+interface PlannedDecision {
+  decision: HeatingOutageLink;
+  previous: HeatingOutageLink | null;
+  heldForReview: boolean;
+}
+
 const outagePayload = z.object({
   id: z.string().min(1).max(512),
   start: z.string().min(1),
@@ -45,52 +57,42 @@ const outagePayload = z.object({
   addresses: z.array(z.object({ label: z.string() })).nullish(),
 });
 
-function isOutageCapture(report: HeatingReport): boolean {
-  return report.itemKey === "summary";
-}
-
 async function loadMunicipalArchive(db: LinkStorage, since: string, through: string) {
-  const reports = new Map<string, HeatingReport>();
-  const captures: HeatingReport[] = [];
-  let cursor: string | undefined;
-  for (let pageIndex = 0; pageIndex < maxOutagePages; pageIndex++) {
-    const page = await db.heatingReports.list({
-      source: municipality,
-      dataset: "outages",
-      limit: 100,
-      cursor,
-    });
-    for (const report of page.reports) {
-      if (report.reportDate < since) {
-        return { reports, captures };
-      }
-      if (report.observedAt <= through) {
-        if (isOutageCapture(report)) {
-          captures.push(report);
-        } else {
-          reports.set(report.id, report);
-        }
-      }
-    }
-    if (!page.nextCursor) {
-      return { reports, captures };
-    }
-    cursor = page.nextCursor;
+  const { captures, truncated } = await db.heatingReports.findMunicipalOutageCaptures(getSofiaDayRange(since).start, through);
+  if (truncated) {
+    throw new Error("Municipal outage history exceeds the reconciliation limit");
   }
-  throw new Error("Municipal outage history exceeds the reconciliation limit");
+  const memberIds = new Set<string>();
+  const memberLists = new Map<string, string[]>();
+  for (const capture of captures) {
+    const ids = HeatingReportIdSchema.array().max(maxCaptureMembers).parse(capture.payload.memberIds);
+    for (const id of ids) {
+      memberIds.add(id);
+    }
+    if (memberIds.size > maxOutageMembers) {
+      throw new Error("Municipal outage members exceed the reconciliation limit");
+    }
+    memberLists.set(capture.id, ids);
+  }
+  const reports = new Map((await db.heatingReports.findByIds([...memberIds])).map((report) => [report.id, report]));
+  return { reports, captures, memberLists };
 }
 
-function readOutages(reports: Map<string, HeatingReport>, captures: HeatingReport[]) {
+function readOutages(
+  reports: ReadonlyMap<string, HeatingReport>,
+  captures: HeatingReport[],
+  memberLists: ReadonlyMap<string, string[]>,
+) {
   const outages = new Map<string, MunicipalOutage>();
   const invalidOutageIds = new Set<string>();
   // Keep the latest version of each incident from an actual completed capture.
   captures.sort((left, right) => right.observedAt.localeCompare(left.observedAt) || right.id.localeCompare(left.id));
   const seen = new Set<string>();
   for (const capture of captures) {
-    const ids = HeatingReportIdSchema.array().max(maxCaptureMembers).parse(capture.payload.memberIds);
-    for (const id of ids) {
+    for (const id of memberLists.get(capture.id) ?? []) {
       const report = reports.get(id);
-      if (!report || report.reportDate !== capture.reportDate || report.observedAt > capture.observedAt) {
+      if (!report || report.source !== municipality || report.dataset !== "outages" || report.itemKey === "summary"
+        || report.reportDate !== capture.reportDate || report.observedAt > capture.observedAt) {
         throw new Error("A municipal outage capture references missing or inconsistent evidence");
       }
       const rawId = report.payload.id;
@@ -131,42 +133,67 @@ function readOutages(reports: Map<string, HeatingReport>, captures: HeatingRepor
 }
 
 async function loadToploArchive(db: LinkStorage, since: string, through: string) {
-  const snapshots: SourceSnapshot[] = [];
+  let snapshotCount = 0;
+  const incidents = new Map<string, ToploObservation>();
+  async function loadWindow(after: number, end: number): Promise<void> {
+    const window = await db.sourceSnapshots.findRange(toplo, locality, new Date(after).toISOString(), new Date(end).toISOString());
+    if (!window.truncated) {
+      for (const snapshot of window.snapshots) {
+        if (!snapshot.incidents) {
+          continue;
+        }
+        snapshotCount++;
+        for (const incident of snapshot.incidents) {
+          const previous = incidents.get(incident.id);
+          if (!previous || snapshot.observedAt >= previous.observedAt) {
+            incidents.set(incident.id, { observedAt: snapshot.observedAt, incident });
+          }
+        }
+      }
+      return;
+    }
+    if (end - after <= 1) {
+      throw new Error("A Toplo history window was truncated. No link decisions were published.");
+    }
+    // Both ranges preserve the repository's (after, through] bounds.
+    const middle = after + Math.floor((end - after) / 2);
+    await loadWindow(after, middle);
+    await loadWindow(middle, end);
+  }
+
   let after = Date.parse(getSofiaDayRange(since).start) - 1;
   const last = Date.parse(through);
   while (after < last) {
-    const end = Math.min(last, after + 14 * dayMs);
-    const window = await db.sourceSnapshots.findRange(toplo, locality, new Date(after).toISOString(), new Date(end).toISOString());
-    if (window.truncated) {
-      throw new Error("A Toplo history window was truncated. No link decisions were published.");
-    }
-    snapshots.push(...window.snapshots.filter((snapshot) => snapshot.incidents !== undefined));
+    const end = Math.min(last, after + initialToploWindowMs);
+    await loadWindow(after, end);
     after = end;
   }
-  return snapshots;
+  return { incidents, snapshotCount };
 }
 
-function collectToploIncidents(snapshots: SourceSnapshot[]) {
-  const latest = new Map<string, { observedAt: string; incident: NonNullable<SourceSnapshot["incidents"]>[number] }>();
-  for (const snapshot of snapshots) {
-    for (const incident of snapshot.incidents ?? []) {
-      const previous = latest.get(incident.id);
-      if (!previous || snapshot.observedAt >= previous.observedAt) {
-        latest.set(incident.id, { observedAt: snapshot.observedAt, incident });
+async function planDecisions(db: LinkStorage, decisions: HeatingOutageLink[]): Promise<PlannedDecision[]> {
+  const planned: PlannedDecision[] = [];
+  for (let offset = 0; offset < decisions.length; offset += 20) {
+    const batch = await Promise.all(decisions.slice(offset, offset + 20).map(async (decision) => {
+      const previous = await db.heatingOutageLinks.findLatestForToplo(decision.toploIncidentId, locality);
+      if (previous?.status === "review" && decision.status !== "review") {
+        // A narrower batch can stop seeing contenders. Keep historical ambiguity for review.
+        return { decision: previous, previous, heldForReview: true };
       }
-    }
+      return { decision, previous, heldForReview: false };
+    }));
+    planned.push(...batch);
   }
-  return latest;
+  return planned;
 }
 
 async function publishDecisions(
   db: LinkStorage,
-  decisions: HeatingOutageLink[],
+  planned: PlannedDecision[],
   activeOutageIds: ReadonlyMap<string, MunicipalOutage>,
 ) {
   let saved = 0;
-  for (const decision of decisions) {
-    const previous = await db.heatingOutageLinks.findLatestForToplo(decision.toploIncidentId, locality);
+  for (const { decision, previous } of planned) {
     if (previous && ((previous.ruleVersion === decision.ruleVersion && previous.status === decision.status
       && previous.startAt === decision.startAt && JSON.stringify(previous.candidates) === JSON.stringify(decision.candidates))
       || (previous.status === "unmatched" && decision.status === "unmatched"))) {
@@ -195,12 +222,11 @@ export async function reconcileHeatingLinks(db: LinkStorage, options: ReconcileO
   const now = options.now ?? new Date();
   const evaluatedAt = now.toISOString();
   const since = shiftCalendarDate(getSofiaDateKey(now), 1 - days);
-  const [municipal, snapshots] = await Promise.all([
+  const [municipal, { incidents, snapshotCount }] = await Promise.all([
     loadMunicipalArchive(db, since, evaluatedAt),
     loadToploArchive(db, since, evaluatedAt),
   ]);
-  const incidents = collectToploIncidents(snapshots);
-  const { outages, invalidOutageIds } = readOutages(municipal.reports, municipal.captures);
+  const { outages, invalidOutageIds } = readOutages(municipal.reports, municipal.captures, municipal.memberLists);
   const newestCapture = municipal.captures[0];
   const decisions: HeatingOutageLink[] = [];
   if (newestCapture) {
@@ -232,20 +258,23 @@ export async function reconcileHeatingLinks(db: LinkStorage, options: ReconcileO
       }));
     }
   }
-  const saved = options.apply ? await publishDecisions(db, decisions, outages) : 0;
+  const planned = await planDecisions(db, decisions);
+  const current = planned.map(({ decision }) => decision);
+  const saved = options.apply ? await publishDecisions(db, planned, outages) : 0;
   return {
     mode: options.apply ? "apply" : "dry-run",
     since,
     evaluatedAt,
-    snapshots: snapshots.length,
+    snapshots: snapshotCount,
     municipalCaptures: municipal.captures.length,
     toploIncidents: incidents.size,
     municipalOutages: outages.size,
     invalidMunicipalOutages: invalidOutageIds.size,
-    matched: decisions.filter(({ status }) => status === "matched").length,
-    review: decisions.filter(({ status }) => status === "review").length,
-    unmatched: decisions.filter(({ status }) => status === "unmatched").length,
+    matched: current.filter(({ status }) => status === "matched").length,
+    review: current.filter(({ status }) => status === "review").length,
+    unmatched: current.filter(({ status }) => status === "unmatched").length,
+    heldForReview: planned.filter(({ heldForReview }) => heldForReview).length,
     saved,
-    decisions,
+    decisions: current,
   };
 }

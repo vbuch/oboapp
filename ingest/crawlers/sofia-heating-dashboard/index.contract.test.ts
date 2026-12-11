@@ -118,4 +118,27 @@ describe("municipal heating dashboard", () => {
     await expect(collectDashboard({ save }, fetcher)).rejects.toThrow("collection incomplete");
     expect(save.mock.calls.some(([record]) => record.dataset === "schools")).toBe(true);
   });
+
+  it("reconciles completed outages even when an independent feed failed", async () => {
+    const save = vi.fn();
+    const reconcile = vi.fn(async () => {
+      expect(save).toHaveBeenCalledWith(expect.objectContaining({ dataset: "outages", capture: true }));
+    });
+    const fetcher = async (url: RequestInfo | URL) => {
+      return url === dashboardUrl("schools") ? new Response("", { status: 503 }) : fetchFeed(url);
+    };
+    await expect(collectDashboard({ save }, fetcher, reconcile)).rejects.toThrow("collection incomplete");
+    expect(reconcile).toHaveBeenCalledOnce();
+  });
+
+  it("does not reconcile when the outage capture could not be completed", async () => {
+    const save = vi.fn(async (record) => {
+      if (record.dataset === "outages" && record.capture) {
+        throw new Error("Cannot write the outage manifest");
+      }
+    });
+    const reconcile = vi.fn();
+    await expect(collectDashboard({ save }, fetchFeed, reconcile)).rejects.toThrow("collection incomplete");
+    expect(reconcile).not.toHaveBeenCalled();
+  });
 });
