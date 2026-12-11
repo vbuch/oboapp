@@ -73,11 +73,27 @@ describe("GET /v1/heating-reports", () => {
     expect(await response.json()).toEqual({ reports: [report], nextCursor: null });
   });
 
+  it.each(["outages", "teams"])("passes a publisher outage ID to the municipal %s archive", async (dataset) => {
+    const filters = {
+      source: "sofia-heating-dashboard",
+      dataset,
+      outageId: "2026-11-04-жк-дружба-1-бл-118",
+      reportDate: "2026-12-11",
+    };
+    const response = await app.request(url + "?" + new URLSearchParams(filters), { headers });
+    expect(response.status).toBe(200);
+    expect(list).toHaveBeenCalledWith({ ...filters, limit: 25 });
+  });
+
   it.each([
     "", "?source=bad", "?source=toplo-bg-news&source=sofia-heating-bulletin",
     "?source=toplo-bg-news&limit=101", "?source=toplo-bg-news&limit=0",
     "?source=toplo-bg-news&reportDate=2026-02-31", "?source=toplo-bg-news&dataset=teams",
     "?source=toplo-bg-news&id=member&cursor=abc", "?source=sofia-heating-dashboard&dataset=nonsense", "?source=toplo-bg-news&date=2026-12-11",
+    "?source=toplo-bg-news&dataset=slides&outageId=example",
+    "?source=sofia-heating-dashboard&outageId=example",
+    "?source=sofia-heating-dashboard&dataset=schools&outageId=example",
+    "?source=sofia-heating-dashboard&dataset=teams&outageId=%20example",
   ])("rejects malformed or mixed-source requests %s", async (query) => {
     expect((await app.request(url + query, { headers })).status).toBe(400);
     expect(list).not.toHaveBeenCalled();
@@ -101,7 +117,7 @@ describe("GET /v1/heating-reports", () => {
       parameters: expect.arrayContaining([
         expect.objectContaining({ name: "source", required: true }),
         expect.objectContaining({ name: "limit", schema: expect.objectContaining({ maximum: 100 }) }),
-        ...["dataset", "reportDate", "cursor", "id"].map((name) => {
+        ...["dataset", "reportDate", "cursor", "id", "outageId"].map((name) => {
           return expect.objectContaining({ name, required: false });
         }),
       ]),

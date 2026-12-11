@@ -199,6 +199,63 @@ describe("HeatingReportsRepository", () => {
     expect(db.findMany).not.toHaveBeenCalled();
   });
 
+  it("pages only matching municipal teams and outages using the publisher ID in each dataset", async () => {
+    const { repo, rows, db } = setup();
+    const outageId = "2026-12-10|ул-Кюри-" + "я".repeat(480);
+    const nearMatch = outageId + "а";
+    const team = { ...outage, dataset: "teams" as const, itemKey: "row:9", payload: { outageId } };
+    const exactOutage = { ...outage, itemKey: "row:official", payload: { id: outageId } };
+    await repo.saveIfNew(exactOutage);
+    await repo.saveIfNew({ ...outage, id: "other-outage", payload: { id: nearMatch } });
+    await repo.saveIfNew({ ...team, id: "older-team", reportDate: "2026-12-09" });
+    await repo.saveIfNew({ ...team, id: "first-team" });
+    await repo.saveIfNew({ ...team, id: "second-team" });
+    await repo.saveIfNew({ ...team, id: "different-team", payload: { outageId: nearMatch } });
+    await repo.saveIfNew({ ...team, id: "unassigned-team", payload: { id: outageId, outageId: null } });
+    await repo.saveIfNew({ ...team, id: "team-summary", itemKey: "summary", payload: { outageId } });
+
+    expect(rows.get("unassigned-team")).not.toHaveProperty("byOutage");
+    expect(rows.get("team-summary")).not.toHaveProperty("byOutage");
+    const filters = { source: outage.source, dataset: team.dataset, outageId };
+    const day = { ...filters, reportDate: "2026-12-10", limit: 1 };
+    const first = await repo.list(day);
+    expect(first.reports.map((report) => report.id)).toEqual(["second-team"]);
+    const cursor = first.nextCursor ?? "";
+    expect(cursor.length).toBeGreaterThan(0);
+    expect(cursor.length).toBeLessThanOrEqual(512);
+    expect(Buffer.from(cursor, "base64url").toString("utf8")).not.toContain(outageId);
+    expect((await repo.list({ ...day, cursor })).reports.map((report) => report.id)).toEqual(["first-team"]);
+    expect((await repo.list(filters)).reports.map((report) => report.id)).toEqual(["second-team", "first-team", "older-team"]);
+    expect((await repo.list({ ...filters, dataset: "outages" })).reports).toEqual([exactOutage]);
+    const options = db.findMany.mock.lastCall?.[1];
+    expect(options?.orderBy).toEqual([{ field: "byOutage", direction: "desc" }]);
+    expect(options?.where?.[0].value).not.toContain(outageId);
+    expect(JSON.stringify(options?.where ?? [])).not.toContain("ул-Кюри");
+
+    expect((await repo.list({ ...filters, id: "first-team" })).reports).toHaveLength(1);
+    expect((await repo.list({ ...filters, id: "different-team" })).reports).toHaveLength(0);
+    await expect(repo.list({ ...day, outageId: nearMatch, cursor })).rejects.toThrow("Invalid cursor");
+    await expect(repo.list({ ...day, outageId: undefined, cursor })).rejects.toThrow("Invalid cursor");
+    await expect(repo.list({ ...day, dataset: "outages", cursor })).rejects.toThrow("Invalid cursor");
+    await expect(repo.list({ ...day, reportDate: undefined, cursor })).rejects.toThrow("Invalid cursor");
+    const unfiltered = await repo.list({ ...day, outageId: undefined });
+    const oldCursor = unfiltered.nextCursor ?? "";
+    expect(JSON.parse(Buffer.from(oldCursor, "base64url").toString("utf8"))).toHaveLength(4);
+    await expect(repo.list({ ...day, cursor: oldCursor })).rejects.toThrow("Invalid cursor");
+  });
+
+  it("rejects a stored outage index that disagrees with the original payload", async () => {
+    const { repo, rows } = setup();
+    await repo.saveIfNew({ ...outage, payload: { id: "A" } });
+    const row = rows.get(outage.id);
+    if (!row) {
+      throw new Error("Missing test row");
+    }
+    row.payloadJson = JSON.stringify({ id: "B" });
+    await expect(repo.list({ source: outage.source, dataset: "outages", outageId: "A" })).rejects.toThrow("index");
+    await expect(repo.findById(outage.id)).rejects.toThrow("index");
+  });
+
   it("fails closed if a stored row's publisher differs from its index", async () => {
     const { repo, rows } = setup();
     await repo.saveIfNew(slide);

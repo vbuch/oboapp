@@ -93,6 +93,7 @@ export const INDEX_DEFINITIONS: IndexDefinition[] = [
 
   { collection: "heatingReports", spec: { bySource: -1 }, options: { name: "bySource" } },
   { collection: "heatingReports", spec: { byDataset: -1 }, options: { name: "byDataset" } },
+  { collection: "heatingReports", spec: { byOutage: -1 }, options: { name: "byOutage", sparse: true } },
 
   // --- sourceSnapshots ---
   {

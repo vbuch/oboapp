@@ -33,16 +33,27 @@ export const HeatingReportDateSchema = z.iso.date().refine((date) => {
   return !date.startsWith("0000-");
 });
 export const HeatingReportIdSchema = z.string().regex(/^[A-Za-z0-9_-]{1,128}$/);
+export const MunicipalHeatingOutageIdSchema = z.string().min(1).max(512)
+  .regex(/^[^\p{Cc}]+$/u).refine((value) => {
+    return value.trim() === value;
+  });
 
 export const HeatingReportsQuerySchema = z.strictObject({
   source: HeatingReportSourceSchema,
   dataset: HeatingReportDatasetSchema.optional(),
   reportDate: HeatingReportDateSchema.optional(),
+  outageId: MunicipalHeatingOutageIdSchema.optional().openapi({
+    description: "Exact publisher outage ID for the municipal outages or teams dataset.",
+  }),
   limit: z.coerce.number<number>().int().min(1).max(100).default(25),
   cursor: z.string().min(1).max(512).optional(),
   id: HeatingReportIdSchema.optional(),
 }).refine((filters) => {
-  return heatingReportSourceMatchesDataset(filters.source, filters.dataset) && !(filters.id && filters.cursor);
+  const isMunicipalOutageDataset = filters.source === "sofia-heating-dashboard"
+    && (filters.dataset === "outages" || filters.dataset === "teams");
+  return heatingReportSourceMatchesDataset(filters.source, filters.dataset)
+    && !(filters.id && filters.cursor)
+    && (!filters.outageId || isMunicipalOutageDataset);
 });
 
 export type HeatingReportFilters = z.input<typeof HeatingReportsQuerySchema>;

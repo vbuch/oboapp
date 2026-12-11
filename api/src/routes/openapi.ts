@@ -418,7 +418,7 @@ function buildOpenApiSpec(): OpenAPIObject {
     method: "get",
     path: "/v1/heating-reports",
     security: [{ ApiKeyAuth: [] }],
-    description: "Independent versioned observations by source in Sofia. Supply id for a single immutable version from the requested source. Order is descending by reportDate, observedAt and id. Follow nextCursor with the same filters until null, even when a page has fewer rows than limit.",
+    description: "Independent versioned observations by source in Sofia. Supply id for a single immutable version or outageId to retrieve municipal outage or crew history in the selected dataset. Order is descending by reportDate, observedAt and id. Follow nextCursor with the same filters until null, even when a page has fewer rows than limit.",
     request: { query: HeatingReportsQuerySchema },
     responses: {
       200: { description: "Observations and continuation cursor", content: { "application/json": { schema: heatingResponse } } },
