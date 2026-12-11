@@ -34,6 +34,7 @@ If `PUBLIC_API_HOST` is not set, web still starts, but `/api/v1/*` requests fail
 | `GET`  | `/v1/sources/:sourceId/incidents` | Complete latest or dated incident listing for a supported source     |
 | `GET`  | `/v1/sources/:sourceId/incident-changes` | Observed additions and removals across retained captures for one Sofia day |
 | `GET`  | `/v1/heating-reports`           | Page through observations published by a Sofia heating source         |
+| `GET`  | `/v1/heating-links`             | Look up the latest municipal outage match for a Toplo incident        |
 | `GET`  | `/v1/messages`                  | Fetch messages filtered by geographic bounds and optional categories |
 | `GET`  | `/v1/messages/by-id`            | Fetch a single message by ID                                         |
 | `GET`  | `/v1/openapi`                   | OpenAPI 3.0 specification (no key required)                           |
@@ -325,6 +326,8 @@ Rows are ordered newest first by report date, observation time and then ID. `lim
 For a known version, supply `id` and the required `source`. The response contains at most one matching report. Optional dataset and day filters still apply. Use each `memberIds` entry from a municipal summary this way to reconstruct a specific publication, including members whose own report dates differ. An ID query cannot include a cursor.
 
 For crew history, use `source=sofia-heating-dashboard`, `dataset=teams` and a URL-encoded `outageId` copied from an outage report's `payload.id`. This matches the municipality's explicit `payload.outageId` on a crew assignment. Use the same ID with `dataset=outages` for the outage's own history. `reportDate` can narrow either result to one publication day. These links preserve each publisher record and its date. Crew rows without a linked outage remain available through the ordinary `teams` query.
+
+`GET /v1/heating-links?incidentId=<Toplo ContentItemId>` returns the latest matching decision for the incident in Sofia. The `link` field is null until a decision exists. A `matched` decision has one candidate with a municipal `outageId` for the crew-history query above. It is an inferred address-and-start match. Decisions with status `review` contain the available candidates for inspection. Use the evidence timestamps, municipal version IDs, and rule version to interpret a match.
 
 | Dataset | Payload |
 | --- | --- |

@@ -21,7 +21,7 @@ import {
   ErrorResponseSchema,
 } from "../schema/response";
 import { HeatingReportsQuerySchema } from "@oboapp/shared";
-import { HeatingReportsResponseSchema } from "../schema/heating-reports";
+import { HeatingLinksQuerySchema, HeatingLinksResponseSchema, HeatingReportsResponseSchema } from "../schema/heating-reports";
 import { getMaxMessagesLimit } from "../lib/messages-limit-config";
 
 const compareStrings = (left: string, right: string): number => {
@@ -425,6 +425,23 @@ function buildOpenApiSpec(): OpenAPIObject {
       400: { description: "Invalid filters or cursor", content: { "application/json": { schema: errorResponse } } },
       401: { description: "Missing or invalid API key", content: { "application/json": { schema: errorResponse } } },
       404: { description: "Source unavailable in this locality", content: { "application/json": { schema: errorResponse } } },
+      429: { description: "Rate limit exceeded", headers: { "Retry-After": retryAfterHeader }, content: { "application/json": { schema: errorResponse } } },
+      500: { description: "Storage or configuration failure", content: { "application/json": { schema: errorResponse } } },
+    },
+  });
+
+  const heatingLinks = registry.register("V1HeatingLinksResponse", HeatingLinksResponseSchema);
+  registry.registerPath({
+    method: "get",
+    path: "/v1/heating-links",
+    security: [{ ApiKeyAuth: [] }],
+    description: "Latest address-and-start matching decision for a Sofia Toplo ContentItemId. A matched decision includes the municipal outage ID for crew history. Review decisions are ambiguous, and null means no decision is available.",
+    request: { query: HeatingLinksQuerySchema },
+    responses: {
+      200: { description: "Latest decision or null", content: { "application/json": { schema: heatingLinks } } },
+      400: { description: "Invalid incident ID", content: { "application/json": { schema: errorResponse } } },
+      401: { description: "Missing or invalid API key", content: { "application/json": { schema: errorResponse } } },
+      404: { description: "Links unavailable for this locality", content: { "application/json": { schema: errorResponse } } },
       429: { description: "Rate limit exceeded", headers: { "Retry-After": retryAfterHeader }, content: { "application/json": { schema: errorResponse } } },
       500: { description: "Storage or configuration failure", content: { "application/json": { schema: errorResponse } } },
     },

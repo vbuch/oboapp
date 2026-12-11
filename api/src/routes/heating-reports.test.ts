@@ -9,6 +9,7 @@ vi.mock("../lib/db", () => ({ getDb: vi.fn() }));
 const url = "/v1/heating-reports";
 const headers = { "X-Api-Key": "test-key" };
 const list = vi.fn();
+const findLatestForToplo = vi.fn();
 const increment = vi.fn();
 
 beforeEach(() => {
@@ -17,12 +18,48 @@ beforeEach(() => {
   vi.stubEnv("PUBLIC_API_RATE_LIMIT_PER_MINUTE", "");
   vi.stubEnv("LOCALITY", "bg.sofia");
   list.mockResolvedValue({ reports: [], nextCursor: null });
+  findLatestForToplo.mockResolvedValue(null);
   vi.mocked(getDb).mockResolvedValue({
     heatingReports: { list },
+    heatingOutageLinks: { findLatestForToplo },
     apiUsageHourly: { increment },
     apiClients: { findByApiKey: vi.fn().mockResolvedValue(null) },
     apiRateLimitsMinute: { incrementAndGetCount: vi.fn().mockResolvedValue(2) },
   } as unknown as Awaited<ReturnType<typeof getDb>>);
+});
+
+describe("GET /v1/heating-links", () => {
+  const linkPath = "/v1/heating-links";
+  const query = linkPath + "?incidentId=toplo-item";
+
+  it("returns the latest Sofia decision and its candidate evidence", async () => {
+    const link = { toploIncidentId: "toplo-item", status: "matched", candidates: [{ outageId: "outage-1" }] };
+    findLatestForToplo.mockResolvedValueOnce(link);
+    const response = await app.request(query, { headers });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ link });
+    expect(findLatestForToplo).toHaveBeenCalledWith("toplo-item", "bg.sofia");
+    const empty = await app.request(query, { headers });
+    expect(await empty.json()).toEqual({ link: null });
+  });
+
+  it("requires authentication and one valid ID, and limits lookup to Sofia", async () => {
+    expect((await app.request(query)).status).toBe(401);
+    expect((await app.request(query + "&incidentId=another", { headers })).status).toBe(400);
+    expect((await app.request(linkPath + "?incidentId=%20", { headers })).status).toBe(400);
+    vi.stubEnv("LOCALITY", "bg.plovdiv");
+    expect((await app.request(query, { headers })).status).toBe(404);
+    expect(findLatestForToplo).not.toHaveBeenCalled();
+  });
+
+  it("documents the lookup and its authentication", async () => {
+    const response = await app.request("/v1/openapi");
+    const document = await response.json() as OpenAPIObject;
+    expect(document.paths?.[linkPath]?.get).toMatchObject({
+      security: [{ ApiKeyAuth: [] }],
+      parameters: [expect.objectContaining({ name: "incidentId", required: true })],
+    });
+  });
 });
 
 afterEach(() => {
