@@ -12,6 +12,7 @@ export type { SourceDefinition } from "./source-definition";
 import rayonOborishte from "./sources/rayon-oborishte-bg";
 import sofiyskavoda from "./sources/sofiyska-voda";
 import toploBg from "./sources/toplo-bg";
+import toploNews from "./sources/toplo-bg-news";
 import sofiaHeatingBulletin from "./sources/sofia-heating-bulletin";
 import sofiaHeatingDashboard from "./sources/sofia-heating-dashboard";
 import sofiaBg from "./sources/sofia-bg";
@@ -38,6 +39,7 @@ export const SOURCES = [
   rayonOborishte,
   sofiyskavoda,
   toploBg,
+  toploNews,
   sofiaHeatingBulletin,
   sofiaHeatingDashboard,
   sofiaBg,

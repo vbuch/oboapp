@@ -31,6 +31,9 @@ app_url            = "https://your-domain.com"
 # proxy access for the Mladost and Pancharevo crawlers.
 # crawler_proxy_secret_id = "crawler-proxy"
 
+# Optional image-capable Gemini model for the Toplo news job.
+# toplo_news_vision_model = "gemini-2.5-flash-lite"
+
 # Enable the Toplo estimate revision pilot in the selected Toplo crawl job.
 # toplo_source_revisions = true
 

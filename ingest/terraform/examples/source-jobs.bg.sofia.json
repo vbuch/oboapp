@@ -141,6 +141,12 @@
     "description": "Evaluate sensor.community air quality data",
     "emergent": true
   },
+  "toplo-bg-news": {
+    "source": "toplo-bg-news",
+    "memory": "512Mi",
+    "timeout": "1800s",
+    "description": "Toplo station and restoration reports"
+  },
   "sofia-heating-bulletin": {
     "source": "sofia-heating-bulletin",
     "memory": "512Mi",

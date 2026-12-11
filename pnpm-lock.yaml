@@ -275,6 +275,9 @@ importers:
       js-yaml:
         specifier: ^4.1.1
         version: 4.3.2
+      linkedom:
+        specifier: 0.18.12
+        version: 0.18.12
       playwright:
         specifier: 1.61.1
         version: 1.61.1
