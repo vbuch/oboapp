@@ -41,6 +41,8 @@ interface SlideClaim {
   transcription: Record<string, unknown>;
 }
 
+type HeatingReportStorage = Pick<OboDb, "client" | "heatingReports">;
+
 const slideMemberIdsSchema = HeatingReportIdSchema.array().min(1);
 
 function digest(value: string): string {
@@ -79,7 +81,7 @@ function decodeCheckpoint(data: Record<string, unknown>): HeatingSlideCheckpoint
 }
 
 function saveSlideClaim(
-  db: OboDb,
+  db: HeatingReportStorage,
   articleUrl: string,
   fingerprint: string,
   data: Record<string, unknown>,
@@ -98,7 +100,12 @@ function saveSlideClaim(
   });
 }
 
-async function saveSlideCompletion(db: OboDb, articleUrl: string, fingerprint: string, completedAt: string) {
+async function saveSlideCompletion(
+  db: HeatingReportStorage,
+  articleUrl: string,
+  fingerprint: string,
+  completedAt: string,
+) {
   const isMatchingCompletion = (data: Record<string, unknown>) => {
     return data.articleUrl === articleUrl
       && data.fingerprint === fingerprint
@@ -115,7 +122,7 @@ async function saveSlideCompletion(db: OboDb, articleUrl: string, fingerprint: s
 }
 
 async function withSlideCompletion(
-  db: OboDb,
+  db: HeatingReportStorage,
   articleUrl: string,
   fingerprint: string,
   checkpoint: HeatingSlideCheckpoint,
@@ -139,7 +146,7 @@ async function withSlideCompletion(
 }
 
 /** Preserve publisher evidence before handing eligible text to normal ingestion. */
-export function heatingReportSink(db: OboDb | null, now: () => Date = () => new Date()) {
+export function heatingReportSink(db: HeatingReportStorage | null, now: () => Date = () => new Date()) {
   return {
     async save(input: HeatingReportInput): Promise<void> {
       const evidence = evidenceFields(input);

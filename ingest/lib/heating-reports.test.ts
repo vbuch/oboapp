@@ -60,7 +60,7 @@ function testDualSink() {
   const client = new DualWriteAdapter("firestore", primary.client, secondary.client);
   let minute = 0;
   const now = () => new Date(Date.UTC(2026, 11, 11, 10, minute++));
-  const sink = heatingReportSink({ client, heatingReports: new HeatingReportsRepository(client) } as OboDb, now);
+  const sink = heatingReportSink({ client, heatingReports: new HeatingReportsRepository(client) }, now);
   return { primary, secondary, sink };
 }
 
