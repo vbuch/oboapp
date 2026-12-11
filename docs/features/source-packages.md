@@ -1,6 +1,6 @@
 # Source packages and Obo adapters
 
-All 23 source integrations use published npm packages. To change how a provider discovers items or parses their content, edit its package in `oboapp/sources`. To connect a package to an Obo instance, use the adapter and catalog in this repository. [Provider packages](https://github.com/oboapp/sources/tree/main/packages) · [Obo adapter guide](../../ingest/crawlers/README.md)
+The 23 packaged source integrations use published npm packages. The Sofia fork also keeps three heating-report sources in this repository. To change how a packaged provider discovers items or parses their content, edit its package in `oboapp/sources`. To connect a package to an Obo instance, use the adapter and catalog in this repository. [Provider packages](https://github.com/oboapp/sources/tree/main/packages) · [Obo adapter guide](../../ingest/crawlers/README.md)
 
 ## Package, adapter and runner
 
@@ -10,7 +10,7 @@ All 23 source integrations use published npm packages. To change how a provider 
 | Obo adapter | Exports `crawl` from `ingest/crawlers/<source-id>/index.ts` and connects the package factory to the runner. It supplies instance services when a provider needs them. For example, Sofia BG checks historical article titles and Sensor.Community reads stored measurements. [Sofia BG adapter](../../ingest/crawlers/sofia-bg/index.ts) · [Sensor.Community adapter](../../ingest/crawlers/sensor-community/index.ts) |
 | Obo runner | Supplies the configured locality, checks known identifiers, validates returned content and saves new raw records through `@oboapp/db`. Obo then processes those records for the map, API and notifications. [Source runner](../../ingest/sources/run-source.ts) |
 
-The Sofia production fork selects 22 sources. Its development workspace also retains Sensor.Community for integration tests. The upstream demo selects Sofia BG, Sofiyska Voda and Sensor.Community and retains the other 20 packages for development. The selected catalog controls the CLI and build. The locality job file controls what Terraform deploys. [Instance catalog](../../shared/src/sources.ts) · [Sofia jobs](../../ingest/terraform/source-jobs.bg.sofia.json) · [Development retention policy](../../ingest/source-package-policy.json)
+The Sofia production fork selects 22 packaged sources and three local sources. Its development workspace also retains Sensor.Community for integration tests. The upstream demo selects Sofia BG, Sofiyska Voda and Sensor.Community and retains the other 20 packages for development. The selected catalog controls the CLI and build. The locality job file controls what Terraform deploys. [Instance catalog](../../shared/src/sources.ts) · [Sofia jobs](../../ingest/terraform/source-jobs.bg.sofia.json) · [Development retention policy](../../ingest/source-package-policy.json)
 
 ## Scheduled scan behavior
 
@@ -86,9 +86,38 @@ The adapter records `RSS feed retry scheduled` as a warning and `RSS feed recove
 
 Literal article URLs, RSS dates, article extraction, two-second detail pacing, source ID `lozenets-sofia-bg` and locality `bg.sofia` remain compatible. Historical base64/MD5 lookups and create-only persistence preserve stored records. The native RSS investigation in [#688](https://github.com/oboapp/oboapp/issues/688) and the older browser-navigation issue [#451](https://github.com/oboapp/oboapp/issues/451) concern different collection stages; article navigation uses `domcontentloaded`. Deployment and subsequent scheduled scans still need to confirm production recovery before closing #688.
 
+## Sofia heating reports
+
+Three local collectors use the regular Sofia schedule. Each one writes its own
+evidence to the [heating reports API](./public-api.md#sofia-heating-reports).
+
+| Source | Input | Collection |
+| --- | --- | --- |
+| `toplo-bg-news` | [Toplo news](https://toplo.bg/news) | Find station bulletins in the archive, download their original images and read each changed slide with Gemini. |
+| `sofia-heating-bulletin` | [Crisis bulletin](https://docs.google.com/document/d/1kfd4GpdjPgacbEr-sg6Bdlqs9FXftGWw/edit) | Read the public Markdown export and keep its dated entries, links and introduction. |
+| `sofia-heating-dashboard` | [Municipal dashboard](https://toplo.sofia.bg/) | Read five JSON feeds. Each keeps its own report date, fields, coverage and location precision. |
+
+Set `LOCALITY=bg.sofia` and configure the ingest database. To collect one source,
+run e.g. `pnpm --dir ingest crawl --source sofia-heating-bulletin`.
+The Toplo slide reader uses `GOOGLE_AI_API_KEY` and defaults to `GOOGLE_AI_MODEL`.
+Set `TOPLO_NEWS_VISION_MODEL` to choose another image-capable model. The deployment
+workflow accepts the same GitHub repository variable. Only the news crawler calls
+the vision service. Its archive window defaults to seven Sofia calendar days.
+For a one-off backfill, set `TOPLO_NEWS_LOOKBACK_DAYS` to a value from 1 to 31.
+
+Complete captures reference their members. Repeated reads keep the original
+evidence records and add a capture. A changed record gets a new immutable ID.
+Toplo's news crawler stores a slide checkpoint only after saving its extracted
+facts. Image transcriptions can contain spelling or digit errors. The source URLs
+and image hashes let consumers check them against the publication.
+
+Address-level restorations and local bulletin text are also queued for normal
+OboApp message processing. The existing `toplo-bg` incident listing and its
+snapshots continue independently.
+
 ## Instance selection and deployment
 
-Pin each provider to an exact version in `ingest/package.json` and commit `pnpm-lock.yaml`. The build recognizes `@oboapp/source-*` dependencies, excluding the SDK and web utilities. A selected source needs a package whose metadata matches its catalog definition. [Package discovery](../../ingest/sources/installed-packages.ts) · [Instance setup](../setup/new-locality-instance.md)
+Pin each provider to an exact version in `ingest/package.json` and commit `pnpm-lock.yaml`. The build recognizes `@oboapp/source-*` dependencies, excluding the SDK and web utilities. A packaged source needs a package whose metadata matches its catalog definition. To keep a source in a fork, set `implementation: "local"` on its catalog entry, provide its crawler entrypoint and register a job for its locality. Local sources use the same selected-source build and scheduling checks. [Package discovery](../../ingest/sources/installed-packages.ts) · [Instance setup](../setup/new-locality-instance.md)
 
 Select sources in `shared/src/sources.ts` and configure the matching jobs in `ingest/terraform/source-jobs.<locality>.json`. Keep existing job keys when updating a deployment. Terraform loads these files for `var.localities`. A non-empty `var.crawlers` overrides the job files. The full Sofia template under `ingest/terraform/examples/` is an example.
 

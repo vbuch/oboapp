@@ -261,7 +261,7 @@ terraform apply
 
 **Adding source jobs**: Add an entry to the relevant locality's JSON file, such as `source-jobs.bg.sofia.json`. `crawlers.tf` discovers these files, reads the selected localities with `jsondecode(file(...))`, and supplies the assembled `local.crawlers` map to the jobs and workflows.
 
-The upstream Sofia JSON selects three demo sources, Sofia BG, Sofiyska Voda and Sensor.Community. `examples/source-jobs.bg.sofia.json` contains the full 23-source Sofia example and is outside the active file discovery. To configure a full Sofia instance, copy that example into the Terraform directory and keep only jobs selected by your `shared/src/sources.ts` catalog. Existing deployments should preserve their instance JSON on rebase so job keys and resource settings remain stable.
+The upstream Sofia JSON selects three demo sources, Sofia BG, Sofiyska Voda and Sensor.Community. `examples/source-jobs.bg.sofia.json` contains the full Sofia example, including the three local heating report sources and is outside the active file discovery. To configure a full Sofia instance, copy that example into the Terraform directory and keep only jobs selected by your `shared/src/sources.ts` catalog. Existing deployments should preserve their instance JSON on rebase so job keys and resource settings remain stable.
 
 ```json
 {
