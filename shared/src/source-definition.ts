@@ -1,6 +1,8 @@
 /** Shape of a source entry */
 export interface SourceDefinition {
   readonly id: string;
+  /** Local implementations are compiled from the instance repository. */
+  readonly implementation?: "local";
   readonly url: string;
   readonly name: string;
   readonly localities: readonly string[];
