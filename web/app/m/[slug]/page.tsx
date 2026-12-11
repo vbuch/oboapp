@@ -6,6 +6,7 @@ import { isValidMessageId } from "@oboapp/shared";
 import { getDb } from "@/lib/db";
 import { recordToInternalMessage } from "@/lib/doc-to-message";
 import { getMessageRevisionHistory } from "@/lib/message-revision-history";
+import { getMessageHeatingHistory } from "@/lib/message-heating-history";
 import { hasValidSourceUrl } from "@/lib/url-utils";
 import {
   messageMetadata,
@@ -15,6 +16,7 @@ import {
 import MessageText from "@/components/MessageDetailView/MessageText";
 import AiProcessedNotice from "@/components/MessageDetailView/AiProcessedNotice";
 import RevisionHistory from "@/components/MessageDetailView/RevisionHistory";
+import HeatingCrewHistorySection from "@/components/MessageDetailView/HeatingCrewHistorySection";
 
 type Props = Readonly<{ params: Promise<{ slug: string }> }>;
 
@@ -40,7 +42,10 @@ export default async function MessagePage({ params }: Props) {
     notFound();
   }
   const { db, record, message } = details;
-  const history = await getMessageRevisionHistory(db, record).catch(() => null);
+  const [history, heatingHistory] = await Promise.all([
+    getMessageRevisionHistory(db, record).catch(() => null),
+    getMessageHeatingHistory(db, record).catch(() => null),
+  ]);
 
   const sourceUrl = hasValidSourceUrl(message.sourceUrl)
     ? message.sourceUrl
@@ -105,6 +110,9 @@ export default async function MessagePage({ params }: Props) {
       </section>
 
       <RevisionHistory history={history} />
+      {heatingHistory && (
+        <HeatingCrewHistorySection source={message.source} messageId={slug} firstPage={heatingHistory} />
+      )}
 
       <Link
         href={`/?messageId=${encodeURIComponent(slug)}`}
