@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { HeatingReport } from "@oboapp/shared";
-import type { DbClient, FindManyOptions } from "../types";
+import { DualWriteAdapter } from "../dual-write";
+import type { DbBackend, DbClient, FindManyOptions } from "../types";
 import { HeatingReportsRepository } from "./heating-reports";
 
 const slide: HeatingReport = {
@@ -32,7 +33,8 @@ function setup() {
       return id;
     }),
     findOne: vi.fn(async (_collection: string, id: string) => {
-      return rows.get(id) ?? null;
+      const row = rows.get(id);
+      return row ? { ...row, _id: id } : null;
     }),
     findMany: vi.fn(async (_collection: string, options: FindManyOptions) => {
       const field = options.orderBy?.[0].field ?? "";
@@ -52,6 +54,70 @@ function setup() {
   };
   return { db, rows, repo: new HeatingReportsRepository(db as unknown as DbClient) };
 }
+
+function dualStores(readSource: DbBackend = "firestore") {
+  const firestore = setup();
+  const mongo = setup();
+  const clients = [firestore.db as unknown as DbClient, mongo.db as unknown as DbClient] as const;
+  const otherSource = readSource === "firestore" ? "mongodb" : "firestore";
+  return {
+    active: new HeatingReportsRepository(new DualWriteAdapter(readSource, ...clients)),
+    failover: new HeatingReportsRepository(new DualWriteAdapter(otherSource, ...clients)),
+    primary: readSource === "firestore" ? firestore : mongo,
+    secondary: readSource === "firestore" ? mongo : firestore,
+  };
+}
+
+describe("immutable heating reports in dual-write mode", () => {
+  it.each(["firestore", "mongodb"] as const)("repairs an existing manifest's missing member with %s primary", async (backend) => {
+    const { active, failover, primary, secondary } = dualStores(backend);
+    const manifest = { ...outage, id: "capture", itemKey: "summary", payload: { memberIds: [outage.id] } };
+    // A previous publisher run left the manifest on both backends and a fact on only the primary.
+    await primary.repo.saveIfNew(outage);
+    await primary.repo.saveIfNew(manifest);
+    await secondary.repo.saveIfNew(manifest);
+    expect(await failover.findById(manifest.id)).toEqual(manifest);
+    expect(await failover.findById(outage.id)).toBeNull();
+
+    const replay = { ...outage, observedAt: "2026-12-11T00:00:00.000Z" };
+    secondary.db.createOne.mockRejectedValueOnce(new Error("replica unavailable"));
+    await expect(active.saveIfNew(replay)).rejects.toThrow("replica unavailable");
+    expect(await active.saveIfNew(replay)).toBe(false);
+    expect(await active.saveIfNew(replay)).toBe(false);
+    expect(await failover.findById(outage.id)).toEqual(outage);
+    expect(await active.findById(outage.id)).toEqual(outage);
+    expect(secondary.rows.get(outage.id)).not.toHaveProperty("_id");
+  });
+
+  it("propagates a failed first mirror and repairs it on retry", async () => {
+    const { active, failover, secondary } = dualStores();
+    secondary.db.createOne.mockRejectedValueOnce(new Error("replica unavailable"));
+    await expect(active.saveIfNew(slide)).rejects.toThrow("replica unavailable");
+    expect(await active.findById(slide.id)).toEqual(slide);
+    expect(await failover.findById(slide.id)).toBeNull();
+    expect(await active.saveIfNew(slide)).toBe(false);
+    expect(await failover.findById(slide.id)).toEqual(slide);
+  });
+
+  it("rejects a primary ID collision before attempting any secondary write", async () => {
+    const { active, primary, secondary } = dualStores();
+    await primary.repo.saveIfNew(slide);
+    await expect(active.saveIfNew({ ...slide, payload: { count: 99 } })).rejects.toThrow("different content");
+    expect(secondary.db.createOne).not.toHaveBeenCalled();
+    expect(await active.findById(slide.id)).toEqual(slide);
+  });
+
+  it("refuses to overwrite a conflicting secondary on the first write or a replay", async () => {
+    const { active, failover, secondary } = dualStores("mongodb");
+    const conflict = { ...slide, payload: { count: 99 } };
+    await secondary.repo.saveIfNew(conflict);
+    for (let attempt = 0; attempt < 2; attempt++) {
+      await expect(active.saveIfNew(slide)).rejects.toThrow("different content");
+      expect(await active.findById(slide.id)).toEqual(slide);
+      expect(await failover.findById(slide.id)).toEqual(conflict);
+    }
+  });
+});
 
 describe("HeatingReportsRepository", () => {
   it("atomically preserves the first observation of each version and rejects ID collisions", async () => {

@@ -6,11 +6,15 @@
  * Stage 2: DB_READ_SOURCE=mongodb → reads from MongoDB, writes to both
  */
 
+import { isDeepStrictEqual } from "node:util";
+import { createImmutableOnOne } from "./immutable-create";
 import type {
   DbClient,
   DbBackend,
   FindManyOptions,
   FindPageOptions,
+  ImmutableWrite,
+  ImmutableWriteResult,
   DbPage,
   WhereClause,
   BatchOperation,
@@ -124,6 +128,18 @@ export class DualWriteAdapter implements DbClient {
       );
     }
     return resultId;
+  }
+
+  async createImmutableOnBoth(write: ImmutableWrite): Promise<ImmutableWriteResult> {
+    const winner = await createImmutableOnOne(this.primary, write);
+    await createImmutableOnOne(this.secondary, {
+      ...write,
+      data: winner.data,
+      acceptExisting: (stored) => {
+        return isDeepStrictEqual(stored, winner.data);
+      },
+    });
+    return winner;
   }
 
   async updateOne(
