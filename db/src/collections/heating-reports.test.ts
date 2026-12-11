@@ -219,7 +219,7 @@ describe("HeatingReportsRepository", () => {
     await repo.saveIfNew({ ...team, id: "second-team" });
     await repo.saveIfNew({ ...team, id: "different-team", payload: { outageId: nearMatch } });
     await repo.saveIfNew({ ...team, id: "unassigned-team", payload: { id: outageId, outageId: null } });
-    await repo.saveIfNew({ ...team, id: "team-summary", itemKey: "summary", payload: { outageId } });
+    await repo.saveIfNew({ ...team, id: "team-summary", itemKey: "summary", payload: { outageId, memberIds: [] } });
 
     expect(rows.get("unassigned-team")).not.toHaveProperty("byOutage");
     expect(rows.get("team-summary")).not.toHaveProperty("byOutage");
@@ -283,6 +283,76 @@ describe("HeatingReportsRepository", () => {
     }
     alien.byOutageCapture = through + "|" + slide.id;
     await expect(repo.findMunicipalOutageCaptures(since, through)).rejects.toThrow("index");
+  });
+
+  it("looks up the latest complete municipal team capture for one publisher day", async () => {
+    const { repo, rows, db } = setup();
+    const reportDate = "2026-12-10";
+    const firstObserved = "2026-12-11T12:00:00.000Z";
+    const member: HeatingReport = { ...outage, dataset: "teams", itemKey: "row:1", observedAt: firstObserved };
+    const first: HeatingReport = { ...member, id: "capture-a", itemKey: "summary", payload: { memberIds: [member.id] } };
+    const tied: HeatingReport = { ...first, id: "capture-b" };
+    const empty: HeatingReport = {
+      ...first, id: "empty", observedAt: "2026-12-11T12:00:00.001Z", payload: { memberIds: [] },
+    };
+    await repo.saveIfNew(member);
+    await repo.saveIfNew(first);
+    await repo.saveIfNew(tied);
+    await repo.saveIfNew(empty);
+    await repo.saveIfNew({ ...empty, id: "newer-day", reportDate: "2026-12-11" });
+    await repo.saveIfNew({ ...empty, id: "outage-capture", dataset: "outages" });
+    await repo.saveIfNew({ ...slide, itemKey: "summary", observedAt: empty.observedAt, payload: { memberIds: [] } });
+    expect(rows.get(member.id)).not.toHaveProperty("byTeamDayCapture");
+    expect(rows.get(slide.id)).not.toHaveProperty("byTeamDayCapture");
+    expect(rows.get("outage-capture")).not.toHaveProperty("byTeamDayCapture");
+    expect(await repo.findLatestMunicipalTeamCapture(reportDate)).toEqual(empty);
+    expect(await repo.findLatestMunicipalTeamCapture(reportDate, "2026-12-11T14:00:00.0001+02:00")).toEqual(tied);
+    expect(db.findMany.mock.lastCall?.[1]).toMatchObject({
+      orderBy: [{ field: "byTeamDayCapture", direction: "desc" }],
+      limit: 1,
+    });
+    expect(await repo.findLatestMunicipalTeamCapture("2026-12-09")).toBeNull();
+    expect(await repo.findLatestMunicipalTeamCapture(reportDate, "2026-12-11T11:59:59Z")).toBeNull();
+    await expect(repo.findLatestMunicipalTeamCapture("2026-02-29")).rejects.toThrow();
+    await expect(repo.findLatestMunicipalTeamCapture(reportDate, "2026-12-11")).rejects.toThrow();
+    await expect(repo.saveIfNew({ ...first, id: "incomplete", payload: {} })).rejects.toThrow();
+    await expect(repo.saveIfNew({ ...first, id: "invalid-list", payload: { memberIds: ["../x"] } })).rejects.toThrow();
+
+    const row = rows.get(member.id);
+    if (!row) {
+      throw new Error("Missing test team record");
+    }
+    row.byTeamDayCapture = [reportDate, "2026-12-11T12:00:00.002Z", member.observedAt, member.id].join("|");
+    await expect(repo.findLatestMunicipalTeamCapture(reportDate)).rejects.toThrow("index");
+  });
+
+  it("orders crew captures by source read time while honoring the publication cutoff", async () => {
+    const { repo, db } = setup();
+    const capture: HeatingReport = {
+      ...outage, dataset: "teams", itemKey: "summary", payload: { memberIds: [] },
+    };
+    const published = { ...capture, id: "published", observedAt: "2026-12-11T09:30:00.000Z" };
+    const latest = {
+      ...capture, id: "latest", observedAt: "2026-12-11T12:00:00.000Z",
+      payload: { ...capture.payload, sourceReadAt: "2026-12-11T12:30:00+02:00" },
+    };
+    await repo.saveIfNew(published);
+    await repo.saveIfNew(latest);
+    for (let i = 0; i < 10; i++) {
+      await repo.saveIfNew({
+        ...capture, id: "stale-" + i, observedAt: "2026-12-11T13:00:00.000Z",
+        payload: { ...capture.payload, sourceReadAt: "2026-12-11T10:00:00.000Z" },
+      });
+    }
+    expect(await repo.findLatestMunicipalTeamCapture(capture.reportDate)).toEqual(latest);
+    db.findMany.mockClear();
+    expect(await repo.findLatestMunicipalTeamCapture(capture.reportDate, "2026-12-11T11:00:00Z")).toEqual(published);
+    expect(db.findMany.mock.calls.map(([, options]) => options.limit)).toEqual([1, 8, 8]);
+    expect(await repo.findLatestMunicipalTeamCapture(capture.reportDate, latest.observedAt)).toEqual(latest);
+    await expect(repo.saveIfNew({
+      ...latest, id: "read-after-publication",
+      payload: { ...capture.payload, sourceReadAt: "2026-12-11T12:00:00.0001Z" },
+    })).rejects.toThrow("source read time");
   });
 
   it("bounds capture reads and reports truncation before incomplete history can be used", async () => {

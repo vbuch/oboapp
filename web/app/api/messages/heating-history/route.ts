@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { captureException } from "@sentry/nextjs";
 import { InvalidHeatingReportQuery, isValidMessageId } from "@oboapp/shared";
 import { getDb } from "@/lib/db";
-import { getMessageHeatingHistory } from "@/lib/message-heating-history";
+import { getMessageHeatingHistory, parseHeatingHistoryCursor } from "@/lib/message-heating-history";
 
 export async function GET(request: Request) {
   const params = new URL(request.url).searchParams;
@@ -10,8 +10,9 @@ export async function GET(request: Request) {
   if (!id || !isValidMessageId(id)) {
     return NextResponse.json({ error: "Invalid message id" }, { status: 400 });
   }
-  const cursor = params.get("cursor");
-  if (cursor !== null && !/^[A-Za-z0-9_-]{1,512}$/.test(cursor)) {
+  const rawCursor = params.get("cursor");
+  const cursor = rawCursor === null ? undefined : parseHeatingHistoryCursor(rawCursor);
+  if (cursor === null) {
     return NextResponse.json({ error: "Invalid history cursor" }, { status: 400 });
   }
   try {
@@ -20,7 +21,7 @@ export async function GET(request: Request) {
     if (!message) {
       return NextResponse.json({ error: "Message not found" }, { status: 404 });
     }
-    const history = await getMessageHeatingHistory(db, message, cursor ?? undefined);
+    const history = await getMessageHeatingHistory(db, message, cursor);
     return NextResponse.json({ history });
   } catch (error) {
     if (error instanceof InvalidHeatingReportQuery) {

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { heatingReportId } from "../../lib/heating-reports";
+import { heatingReportId, type HeatingReportInput } from "../../lib/heating-reports";
 import { collectDashboard } from "./index";
 import { dashboardFeeds, dashboardUrl, parseDashboardFeed, type DashboardFeed } from "./feeds";
 
@@ -104,6 +104,48 @@ describe("municipal heating dashboard", () => {
     await expect(collectDashboard({ save }, fetchFeed)).rejects.toThrow("collection incomplete");
     const manifests = save.mock.calls.filter(([record]) => record.capture).map(([record]) => record.dataset);
     expect(manifests).toEqual(["station-series", "outages", "zones", "schools"]);
+  });
+
+  it("keeps feed read order when an older response finishes saving last", async () => {
+    const oldReadAt = "2026-12-11T09:00:00.000Z";
+    const newReadAt = "2026-12-11T09:01:00.000Z";
+    const oldTeamStarted = Promise.withResolvers<void>();
+    const finishOldTeam = Promise.withResolvers<void>();
+    const published: HeatingReportInput[] = [];
+    const save = async (record: HeatingReportInput) => {
+      if (record.dataset === "teams" && record.payload.equipment === "1 багер") {
+        oldTeamStarted.resolve();
+        await finishOldTeam.promise;
+      }
+      if (record.dataset === "teams" && record.capture) {
+        published.push(record);
+      }
+    };
+    const fetchCorrection = async (url: RequestInfo | URL) => {
+      if (url === dashboardUrl("teams")) {
+        const items = [{ ...samples.teams.items[0], equipment: "2 багера" }];
+        return Response.json({ ...envelope("teams"), items: { ...samples.teams, items } });
+      }
+      return fetchFeed(url);
+    };
+
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(oldReadAt));
+    const oldRun = collectDashboard({ save }, fetchFeed);
+    try {
+      await oldTeamStarted.promise;
+      vi.setSystemTime(new Date(newReadAt));
+      await collectDashboard({ save }, fetchCorrection);
+    } finally {
+      finishOldTeam.resolve();
+      try {
+        await oldRun;
+      } finally {
+        vi.useRealTimers();
+      }
+    }
+
+    expect(published.map((record) => record.payload.sourceReadAt)).toEqual([newReadAt, oldReadAt]);
   });
 
   it("preserves successful feeds and reports failures for retry", async () => {

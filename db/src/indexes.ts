@@ -95,6 +95,7 @@ export const INDEX_DEFINITIONS: IndexDefinition[] = [
   { collection: "heatingReports", spec: { byDataset: -1 }, options: { name: "byDataset" } },
   { collection: "heatingReports", spec: { byOutage: -1 }, options: { name: "byOutage", sparse: true } },
   { collection: "heatingReports", spec: { byOutageCapture: -1 }, options: { name: "byOutageCapture", sparse: true } },
+  { collection: "heatingReports", spec: { byTeamDayCapture: -1 }, options: { name: "byTeamDayCapture", sparse: true } },
 
   { collection: "heatingOutageLinks", spec: { byToplo: -1 }, options: { name: "byToplo" } },
 
