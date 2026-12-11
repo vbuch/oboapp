@@ -3,8 +3,9 @@
 import { useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
+import { ChevronRight, FileText } from "lucide-react";
 import { trackEvent } from "@/lib/analytics";
-import { SourceConfig } from "@/lib/types";
+import type { SourceConfig } from "@/lib/types";
 
 interface SourceCardProps {
   readonly source: SourceConfig;
@@ -17,7 +18,7 @@ export default function SourceCard({ source }: SourceCardProps) {
   return (
     <Link
       href={`/sources/${source.id}`}
-      className="block bg-white rounded-lg shadow-md p-6 border border-neutral-border hover:shadow-lg transition-shadow"
+      className="flex h-full min-h-14 items-center gap-2.5 rounded-lg border border-neutral-border bg-white px-3 py-2.5 hover:border-primary/40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
       onClick={() => {
         trackEvent({
           name: "source_card_clicked",
@@ -29,40 +30,26 @@ export default function SourceCard({ source }: SourceCardProps) {
         });
       }}
     >
-      <div className="flex flex-col items-center text-center space-y-4">
-        {/* Logo */}
-        <div className="flex-shrink-0">
-          {logoError ? (
-            <div className="w-32 h-32 bg-neutral-light rounded-lg flex items-center justify-center">
-              <svg
-                className="w-16 h-16 text-gray-400"
-                fill="none"
-                stroke="currentColor"
-                viewBox="0 0 24 24"
-              >
-                <path
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  strokeWidth={2}
-                  d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"
-                />
-              </svg>
-            </div>
-          ) : (
-            <Image
-              src={logoPath}
-              alt={source.name}
-              width={128}
-              height={128}
-              className="w-32 h-32 object-contain rounded-lg"
-              onError={() => setLogoError(true)}
-            />
-          )}
-        </div>
-
-        {/* Name */}
-        <h3 className="text-lg font-semibold text-foreground">{source.name}</h3>
-      </div>
+      {logoError ? (
+        <span className="flex size-10 shrink-0 items-center justify-center rounded-md bg-neutral-light text-neutral">
+          <FileText size={20} aria-hidden="true" />
+        </span>
+      ) : (
+        <Image
+          src={logoPath}
+          alt=""
+          width={40}
+          height={40}
+          className="size-10 shrink-0 rounded-md object-contain"
+          onError={() => {
+            setLogoError(true);
+          }}
+        />
+      )}
+      <span className="min-w-0 flex-1 break-words text-base leading-5 font-semibold text-foreground">
+        {source.name}
+      </span>
+      <ChevronRight className="size-4 shrink-0 text-neutral" aria-hidden="true" />
     </Link>
   );
 }
