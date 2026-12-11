@@ -29,15 +29,41 @@ describe("municipal heating bulletin", () => {
         headings: ["**11 декември 2026 г.**"],
         sections: [expect.stringContaining("[Доклад](https://www.sofia.bg/report)"), "Въпроси за бюджета на общината"],
       },
-      message: { text: expect.stringContaining("Очаква се") },
+      messages: [{ text: expect.stringContaining("Очаква се") }],
     });
-    expect(save.mock.calls[0][0].message.text).not.toContain("бюджета");
-    expect(save.mock.calls[1][0]).not.toHaveProperty("message");
+    expect(save.mock.calls[0][0].messages[0].text).not.toContain("бюджета");
+    expect(save.mock.calls[1][0]).not.toHaveProperty("messages");
     const records = save.mock.calls.map(([record]) => record);
     expect(records[2]).toMatchObject({
       itemKey: "summary", reportDate: "2026-12-11", capture: true,
       payload: { preamble: expect.stringContaining("[Указания за читателите](https://www.sofia.bg/guide)"), memberIds: records.slice(0, 2).map(heatingReportId) },
     });
+  });
+
+  it("keeps unchanged articles identical across same-day additions and reordering", () => {
+    const heading = "## **Актуална оперативна информация към 11 декември 2026 г.**";
+    const first = "Авария на ул. Примерна.";
+    const second = "Продължава ремонтът на бл. 5.";
+    function reading(...articles: string[]) {
+      return parseBulletin([heading, articles.join("\n---\n")].join("\n"));
+    }
+
+    const original = reading(first);
+    const appended = reading(first, second);
+    const reordered = reading(second, first);
+    const title = "Бюлетин на кризисния щаб за топлоснабдяването, 2026-12-11";
+    const firstMessage = { title, text: `${title}\n\n${first}` };
+    const secondMessage = { title, text: `${title}\n\n${second}` };
+
+    expect(original[0].messages).toEqual([firstMessage]);
+    expect(appended[0].messages).toEqual([firstMessage, secondMessage]);
+    expect(reordered[0].messages).toEqual([secondMessage, firstMessage]);
+    for (const [day, manifest] of [original, appended, reordered]) {
+      expect(day.itemKey).toBe("bulletin:2026-12-11");
+      expect(manifest.payload.memberIds).toEqual([heatingReportId(day)]);
+    }
+    expect(appended[0].payload.sections).toEqual([`${heading}\n${first}`, second]);
+    expect(reordered[0].payload.sections).toEqual([`${heading}\n${second}`, first]);
   });
 
   it("keeps the original day's identity when news is added or an old figure is corrected", () => {

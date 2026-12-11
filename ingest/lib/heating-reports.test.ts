@@ -1,6 +1,6 @@
 import type { OboDb } from "@oboapp/db";
 import { describe, expect, it, vi } from "vitest";
-import { heatingReportSink, type HeatingReportInput } from "./heating-reports";
+import { heatingReportId, heatingReportSink, type HeatingReportInput } from "./heating-reports";
 
 const bulletin: HeatingReportInput = {
   source: "sofia-heating-bulletin",
@@ -69,6 +69,29 @@ describe("heating report evidence", () => {
     await sink.save({ ...item, payload: { count: 717 } });
     expect(versions.size).toBe(2);
     expect(records.size).toBe(1);
+  });
+
+  it("only queues the new article when another notice is added to the same daily report", async () => {
+    const { sink, records, versions } = testDb();
+    const first = { title: "Bulletin", text: "Repairs at the first school." };
+    const second = { title: "Bulletin", text: "Repairs at the second school." };
+    const initial = { ...bulletin, payload: { sections: [first.text] }, messages: [first] };
+    const updated = {
+      ...bulletin,
+      payload: { sections: [second.text, first.text] },
+      messages: [second, first],
+    };
+
+    await sink.save(initial);
+    const [existing] = records.values();
+    existing.processed = true;
+    await sink.save(updated);
+
+    expect(versions.size).toBe(2);
+    expect([...records.values()]).toEqual([
+      expect.objectContaining({ message: first.text, processed: true, heatingReportId: heatingReportId(initial) }),
+      expect.objectContaining({ message: second.text, processed: false, heatingReportId: heatingReportId(updated) }),
+    ]);
   });
 
   it("retains a later capture when a publisher returns to earlier contents", async () => {
