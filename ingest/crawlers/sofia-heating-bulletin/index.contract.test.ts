@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { heatingReportId } from "../../lib/heating-reports";
 import { collectBulletin } from "./index";
@@ -64,6 +66,44 @@ describe("municipal heating bulletin", () => {
     }
     expect(appended[0].payload.sections).toEqual([`${heading}\n${first}`, second]);
     expect(reordered[0].payload.sections).toEqual([`${heading}\n${second}`, first]);
+  });
+
+  it("queues the November 30 district forecast and retains its uncertainty", () => {
+    // The municipal document and the existing filter/split evaluation both
+    // describe the same forecast using only the neighborhood name.
+    const heading = "**София, 30 ноември 2026 г.**";
+    const municipal = "* **Прогноза за Студентски град:** Според ръководството на „Топлофикация София“ първите по-съществени подобрения в топлоснабдяването могат да се очакват най-рано в средата на януари.";
+    const evaluation = readFileSync(join(__dirname, "../../__mocks__/fixtures/sources/sofia-heating-crisis-bulletin.md"), "utf8");
+    for (const article of [municipal, evaluation.trim()]) {
+      const [day, manifest] = parseBulletin([heading, article].join("\n"));
+      expect(day.messages).toHaveLength(1);
+      expect(day.messages?.[0].text).toContain("Студентски град");
+      expect(day.messages?.[0].text).toContain("най-рано в средата на януари");
+      expect(day.payload.sections).toEqual([article]);
+      expect(manifest.payload.memberIds).toEqual([heatingReportId(day)]);
+    }
+  });
+
+  it.each([
+    ["Ремонтът на отоплението в район „Младост“ продължава.", true],
+    ["В квартал Бояна е прекъснато топлоподаването.", true],
+    ["В Лозенец продължава аварийният ремонт.", true],
+    ["Във високите части на София продължават ремонтите.", false],
+    ["В студентски общежития в цяла София провериха отоплението.", false],
+    ["Има надежда за по-бързо отстраняване на авариите в София.", false],
+    ["В районите на града 716 станции са без топлоподаване.", false],
+  ])("selects named places in %s", (text, mappable) => {
+    const [day] = parseBulletin(`**10 декември 2026 г.**\n${text}`);
+    expect(Boolean(day.messages?.length)).toBe(mappable);
+    expect(day.payload.sections).toEqual([text]);
+  });
+
+  it("does not interpret an empty locality inventory as a place match", () => {
+    const markdown = "**10 декември 2026 г.**\nРемонтите в  София продължават.";
+    for (const districts of [[], [" ", "ж.к. ", "кв."]]) {
+      const [day] = parseBulletin(markdown, districts);
+      expect(day.messages).toBeUndefined();
+    }
   });
 
   it("keeps the original day's identity when news is added or an old figure is corrected", () => {
