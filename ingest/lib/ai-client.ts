@@ -26,8 +26,10 @@ function getAiClient(): GoogleGenAI {
 export interface GeminiApiOptions {
   readonly model: string;
   readonly contents: string;
+  readonly inlineImage?: { readonly mimeType: string; readonly data: string };
   readonly systemInstruction: string;
   readonly responseSchema?: unknown;
+  readonly timeoutMs?: number;
 }
 
 function hasRetryableStatus(value: unknown): boolean {
@@ -76,10 +78,16 @@ export async function callGeminiApi(
       const client = getAiClient();
       const response = await client.models.generateContent({
         model: options.model,
-        contents: options.contents,
+        contents: options.inlineImage
+          ? {
+              role: "user",
+              parts: [{ text: options.contents }, { inlineData: options.inlineImage }],
+            }
+          : options.contents,
         config: {
           systemInstruction: options.systemInstruction,
           responseMimeType: "application/json",
+          ...(options.timeoutMs ? { httpOptions: { timeout: options.timeoutMs } } : {}),
           ...(options.responseSchema
             ? { responseJsonSchema: options.responseSchema }
             : {}),

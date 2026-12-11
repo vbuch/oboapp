@@ -133,6 +133,16 @@ describe("callGeminiApi", () => {
     expect(recorder.errors).toHaveLength(0);
   });
 
+  it("adds inline image data and the request timeout only for image requests", async () => {
+    mockGenerateContent.mockResolvedValueOnce({ text: "ok" });
+    const inlineImage = { mimeType: "image/jpeg", data: "/9j/" };
+    await callGeminiApi({ ...options, inlineImage, timeoutMs: 45_000 });
+    expect(mockGenerateContent).toHaveBeenCalledWith(expect.objectContaining({
+      contents: { role: "user", parts: [{ text: options.contents }, { inlineData: inlineImage }] },
+      config: expect.objectContaining({ httpOptions: { timeout: 45_000 } }),
+    }));
+  });
+
   it("retries on 503 UNAVAILABLE and succeeds on second attempt", async () => {
     const transientError = new Error(
       '{"error":{"code":503,"message":"high demand","status":"UNAVAILABLE"}}',
