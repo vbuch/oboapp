@@ -123,8 +123,10 @@ It uses the numbered worksite and exact published start. Matching an address on 
 sides requires consistent entrance details and a unique candidate in each
 direction. Other address overlaps or competing matches are recorded for review.
 A case already sent to review stays there when a later scan loses a contender.
-Each decision keeps its source evidence. The message view uses the latest
-completed municipal team report for each date and follows the published outage ID.
+An outage previously matched to a Toplo incident cannot be assigned automatically
+to a different incident by a narrower or overlapping run. Each decision keeps its
+source evidence. The message view uses the latest completed municipal team report
+for each date and follows the published outage ID.
 
 To inspect links for an existing archive, run a dry run in the intended
 environment and review the JSON output before applying.

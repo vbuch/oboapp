@@ -2,7 +2,9 @@ import { createHash } from "node:crypto";
 import {
   canonicalHeatingJson,
   HeatingOutageLinkSchema,
+  MunicipalHeatingOutageIdSchema,
   ToploHeatingIncidentIdSchema,
+  z,
   type HeatingOutageLink,
 } from "@oboapp/shared";
 import { createOrReadImmutable } from "../immutable-create";
@@ -10,6 +12,12 @@ import type { DbClient } from "../types";
 
 export const HEATING_OUTAGE_LINKS_COLLECTION = "heatingOutageLinks";
 const MAX_DECISION_BYTES = 768 * 1024;
+const matchOwnerSchema = z.strictObject({
+  locality: z.literal("bg.sofia"),
+  outageId: MunicipalHeatingOutageIdSchema,
+  toploIncidentId: ToploHeatingIncidentIdSchema,
+});
+type MatchOwner = z.infer<typeof matchOwnerSchema>;
 
 function hash(value: string): string {
   return createHash("sha256").update(value).digest("hex");
@@ -18,6 +26,19 @@ function hash(value: string): string {
 function toploPrefix(locality: string, incidentId: string): string {
   // JSON preserves the exact publisher ID, including any separators or non-ASCII text.
   return hash(JSON.stringify([locality, incidentId])) + "|";
+}
+
+function matchOwnerId(locality: string, outageId: string): string {
+  return "match-owner-" + hash(JSON.stringify([locality, MunicipalHeatingOutageIdSchema.parse(outageId)]));
+}
+
+function readMatchOwner(row: Record<string, unknown>, id: string): MatchOwner {
+  const { _id, ...data } = row;
+  const owner = matchOwnerSchema.parse(data);
+  if ((_id !== undefined && _id !== id) || matchOwnerId(owner.locality, owner.outageId) !== id) {
+    throw new Error("Stored heating match owner does not belong to this outage");
+  }
+  return owner;
 }
 
 function canonicalDecision(input: unknown): HeatingOutageLink {
@@ -67,6 +88,28 @@ function decode(row: Record<string, unknown>, expectedId?: string): HeatingOutag
 
 export class HeatingOutageLinksRepository {
   constructor(private readonly db: DbClient) {}
+
+  async findMatchOwner(locality: "bg.sofia", outageId: string): Promise<string | null> {
+    const id = matchOwnerId(locality, outageId);
+    const row = await this.db.findOne(HEATING_OUTAGE_LINKS_COLLECTION, id);
+    return row && readMatchOwner(row, id).toploIncidentId;
+  }
+
+  /** Reserve one Toplo incident per publisher outage across windows and concurrent runs. */
+  async claimMatchOwner(locality: "bg.sofia", outageId: string, toploIncidentId: string): Promise<string> {
+    const id = matchOwnerId(locality, outageId);
+    const data = matchOwnerSchema.parse({ locality, outageId, toploIncidentId });
+    const result = await createOrReadImmutable(this.db, {
+      collection: HEATING_OUTAGE_LINKS_COLLECTION,
+      id,
+      data,
+      acceptExisting: (row) => {
+        readMatchOwner(row, id);
+        return true;
+      },
+    });
+    return readMatchOwner(result.data, id).toploIncidentId;
+  }
 
   async save(input: HeatingOutageLink): Promise<boolean> {
     const decision = canonicalDecision(input);
