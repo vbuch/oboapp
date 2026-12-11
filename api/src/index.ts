@@ -4,6 +4,7 @@ import { sourceSnapshotRoute } from "./routes/source-snapshot";
 import { sourceTimelineRoute } from "./routes/source-timeline";
 import { sourceIncidentsRoute } from "./routes/source-incidents";
 import { sourceIncidentChangesRoute } from "./routes/source-incident-changes";
+import { heatingReportsRoute } from "./routes/heating-reports";
 import { messagesRoute } from "./routes/messages";
 import { messageByIdRoute } from "./routes/messages-by-id";
 import { openapiRoute } from "./routes/openapi";
@@ -25,6 +26,7 @@ app.route("/v1", sourceTimelineRoute);
 app.route("/v1", sourceIncidentsRoute);
 app.route("/v1", sourceIncidentChangesRoute);
 app.route("/v1", messagesRoute);
+app.route("/v1", heatingReportsRoute);
 app.route("/v1", messageByIdRoute);
 app.route("/v1", openapiRoute);
 

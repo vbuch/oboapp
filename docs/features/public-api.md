@@ -33,6 +33,7 @@ If `PUBLIC_API_HOST` is not set, web still starts, but `/api/v1/*` requests fail
 | `GET`  | `/v1/sources/:sourceId/timeline` | Current count, daily closing history, and yesterday comparison       |
 | `GET`  | `/v1/sources/:sourceId/incidents` | Complete latest or dated incident listing for a supported source     |
 | `GET`  | `/v1/sources/:sourceId/incident-changes` | Observed additions and removals across retained captures for one Sofia day |
+| `GET`  | `/v1/heating-reports`           | Page through observations published by a Sofia heating source         |
 | `GET`  | `/v1/messages`                  | Fetch messages filtered by geographic bounds and optional categories |
 | `GET`  | `/v1/messages/by-id`            | Fetch a single message by ID                                         |
 | `GET`  | `/v1/openapi`                   | OpenAPI 3.0 specification (no key required)                           |
@@ -304,6 +305,33 @@ Unsupported sources and localities return `404`; corrupt data and storage
 failures return `500`. Authentication, rate limits, usage tracking, and the
 private 60-second cache policy match the other source endpoints. Existing
 snapshot and timeline responses continue to return counts only.
+
+## Sofia heating reports
+
+`GET /v1/heating-reports` returns the retained versions of one publisher's records. It uses the common API key, rate limits and usage accounting. Each request requires a configured Sofia source.
+
+| Required `source` | Available `dataset` |
+| --- | --- |
+| `toplo-bg-news` | `slides` |
+| `sofia-heating-bulletin` | `bulletin-text` |
+| `sofia-heating-dashboard` | `station-series`, `outages`, `teams`, `zones`, `schools` |
+
+For example, `/v1/heating-reports?source=toplo-bg-news&dataset=slides&reportDate=2026-12-10&limit=25` requests Toplo observations for that report date. Omit `reportDate` to include all retained days or omit `dataset` to include all of the source's datasets. The exact date must be a valid calendar day in `YYYY-MM-DD` format.
+
+The response has a `reports` array and a nullable `nextCursor`. Each report contains its immutable version `id`, `source`, `dataset`, source-specific `itemKey`, `reportDate`, original `sourceUrl`, first capture time `observedAt` in UTC, and the dataset's JSON object `payload`. Compare versions within the same source, dataset and item key. Complete capture records are retained on each successful read, including unchanged publications. Keep counts, units, dates and attributions attached to their publisher. An empty array means no retained observations matched. It cannot establish that an outage count was zero.
+
+Rows are ordered newest first by report date, observation time and then ID. `limit` defaults to 25 and accepts 1 through 100. Pages can end early to keep the response under 1 MiB. Pass the returned `nextCursor` as `cursor` with the same source, dataset and date until `nextCursor` is null. Each page reads the current archive. Start a new traversal to see later arrivals ahead of your cursor.
+
+For a known version, supply `id` and the required `source`. The response contains at most one matching report. Optional dataset and day filters still apply. Use each `memberIds` entry from a municipal summary this way to reconstruct a specific publication, including members whose own report dates differ. An ID query cannot include a cursor.
+
+| Dataset | Payload |
+| --- | --- |
+| `slides` | An `article-capture` lists the article images and their SHA-256 hashes. Facts retain the image hash, URL, article date and effective date. `station-status` metrics distinguish station counts from percentages. A `restoration-summary` keeps resolved repairs and restored stations separate. A `restored-address` gives the machine transcription of the printed address. The original image is linked for verification. An `other` slide keeps a Bulgarian transcript. |
+| `bulletin-text` | Dated entries contain original Bulgarian Markdown articles in `sections`. The document summary retains the preamble and an ordered list of version IDs. |
+| `station-series` | Each observation preserves the publisher's date and fields. `kind` distinguishes `status`, `repaired` and `restoredPlanned`. The publication date of a repair can differ from its effective date. |
+| `outages`, `teams`, `zones`, `schools` | Each row retains its native JSON fields and the feed's `asOf`. The summary stores the publisher's header in `metadata`, any additional envelope fields in `envelopeMetadata`, and the ordered version IDs in `memberIds`. Any coordinates, estimates and restoration times retain the publisher's precision. |
+
+Invalid or repeated filters and incompatible cursors return `400`. A source absent from the Sofia configuration returns `404`. Storage failures return `500`. A single observation is limited to 768 KiB. These observations are independent of the existing Toplo incident counts and history.
 
 ## Authentication
 
