@@ -70,6 +70,21 @@ export interface DbPage {
   nextCursor: DbPageCursor | null;
 }
 
+export interface ImmutableWrite {
+  collection: string;
+  id: string;
+  data: Record<string, unknown>;
+  /** Validate the winning primary row before returning or replicating it. */
+  acceptExisting: (stored: Record<string, unknown>) => boolean;
+}
+
+export interface ImmutableWriteResult {
+  /** True when this call created the record on the primary. */
+  created: boolean;
+  /** The winning primary fields, excluding the adapter's document ID. */
+  data: Record<string, unknown>;
+}
+
 /** Batch write operation */
 export interface BatchOperation {
   type: "set" | "update" | "delete";
@@ -140,6 +155,12 @@ export interface DbClient {
     data: Record<string, unknown>,
     id: string,
   ): Promise<string>;
+
+  /** A dual-write backend confirms the winning primary row on its secondary.
+   * Duplicate primaries must pass the caller's version check before mirroring.
+   * Transient storage failures propagate so callers can retry before publishing references.
+   */
+  createImmutableOnBoth?(write: ImmutableWrite): Promise<ImmutableWriteResult>;
 
   /**
    * Update an existing document by ID.

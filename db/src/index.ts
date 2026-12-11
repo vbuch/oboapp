@@ -214,8 +214,11 @@ export type {
   DbPage,
   DbPageCursor,
   BatchOperation,
+  ImmutableWrite,
+  ImmutableWriteResult,
   UpdateOperators,
 } from "./types";
+export { createOrReadImmutable } from "./immutable-create";
 export { MongoAdapter } from "./mongo-adapter";
 export { DualWriteAdapter } from "./dual-write";
 export {

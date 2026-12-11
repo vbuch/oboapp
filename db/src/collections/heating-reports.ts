@@ -10,6 +10,7 @@ import {
   z,
   type HeatingReport,
 } from "@oboapp/shared";
+import { createOrReadImmutable } from "../immutable-create";
 import type { DbClient } from "../types";
 
 export const HEATING_REPORTS_COLLECTION = "heatingReports";
@@ -93,6 +94,7 @@ export class HeatingReportsRepository {
     return row && readRecord(row);
   }
 
+  /** Return whether the primary inserted the version after all configured stores confirm it. */
   async saveIfNew(input: ReportInput): Promise<boolean> {
     const record = HeatingReportSchema.parse(input);
     record.observedAt = new Date(record.observedAt).toISOString();
@@ -101,26 +103,21 @@ export class HeatingReportsRepository {
       throw new Error("Heating report exceeds the 768 KiB per-record limit");
     }
     const { payload, ...metadata } = record;
-    try {
-      await this.db.createOne(HEATING_REPORTS_COLLECTION, {
+    const winner = await createOrReadImmutable(this.db, {
+      collection: HEATING_REPORTS_COLLECTION,
+      id: record.id,
+      data: {
         ...metadata,
         // Both adapters store arbitrary JSON without interpreting keys or nested arrays.
         payloadJson: canonicalHeatingJson(payload),
         bySource: record.source + "|" + suffix,
         byDataset: [record.source, record.dataset, suffix].join("|"),
-      }, record.id);
-      return true;
-    } catch (error) {
-      const code = error instanceof Error && "code" in error ? error.code : null;
-      if (code !== 6 && code !== 11000 && code !== "already-exists") {
-        throw error;
-      }
-      const stored = await this.findById(record.id);
-      if (!stored || !sameVersion(stored, record)) {
-        throw new Error("Heating report ID already used for different content");
-      }
-      return false;
-    }
+      },
+      acceptExisting: (stored) => {
+        return sameVersion(readRecord(stored), record);
+      },
+    });
+    return winner.created;
   }
 
   async list(input: HeatingReportFilters): Promise<{ reports: HeatingReport[]; nextCursor: string | null }> {
