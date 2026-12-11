@@ -1,4 +1,4 @@
-import { Metadata } from "next";
+import type { Metadata } from "next";
 import Link from "next/link";
 import { getCurrentLocalitySources } from "@/lib/source-utils";
 import geocodingSources from "@/lib/geocoding-sources";
@@ -13,41 +13,38 @@ export const metadata: Metadata = {
 };
 
 export default function SourcesPage() {
-  // Get only sources applicable to the current locality
   const sources = getCurrentLocalitySources();
 
   return (
     <div className="min-h-screen bg-neutral-light">
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12">
-        {/* Back link */}
-        <div className="mb-6">
+      <div className="mx-auto max-w-7xl px-4 py-8 sm:px-6 sm:py-10 lg:px-8">
+        <div className="mb-4">
           <Link
             href="/"
             className="text-primary hover:text-primary-hover inline-flex items-center gap-2"
           >
-            <span>←</span>
+            <span aria-hidden="true">←</span>
             <span>Начало</span>
           </Link>
         </div>
 
-        <h1 className="text-3xl font-bold text-foreground mb-8">
+        <h1 className="mb-4 text-3xl font-bold text-foreground">
           Източници на данни
         </h1>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+        <ul role="list" className="grid grid-cols-1 gap-2 md:grid-cols-2 lg:grid-cols-3">
           {sources.map((source) => (
-            <SourceCard key={source.id} source={source} />
+            <li key={source.id} className="min-w-0">
+              <SourceCard source={source} />
+            </li>
           ))}
-        </div>
+        </ul>
 
-        <h2
-          className="text-2xl font-semibold text-foreground mb-2 mt-12"
-          lang="en"
-        >
-          Geocoding
+        <h2 className="mt-8 mb-2 text-xl font-semibold text-foreground">
+          Геокодиране
         </h2>
         {hasReportPagesEnabled() && (
-          <p className="text-sm mb-6">
+          <p className="mb-3 text-sm">
             <Link
               href="/geocode-cache"
               className="text-link hover:text-link-hover hover:underline"
@@ -57,11 +54,13 @@ export default function SourcesPage() {
           </p>
         )}
 
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+        <ul role="list" className="grid grid-cols-1 gap-2 md:grid-cols-2 lg:grid-cols-3">
           {geocodingSources.map((source) => (
-            <GeocodingSourceCard key={source.id} source={source} />
+            <li key={source.id} className="min-w-0">
+              <GeocodingSourceCard source={source} />
+            </li>
           ))}
-        </div>
+        </ul>
       </div>
     </div>
   );
