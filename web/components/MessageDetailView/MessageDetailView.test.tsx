@@ -117,17 +117,30 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe("MessageDetailView estimate history", () => {
-  it("loads the revision table for the selected Toplo message", async () => {
-    const fetchMock = vi.fn().mockResolvedValue(Response.json({
-      history: {
-        entries: [
-          { observedAt: "2026-09-29T11:00:00.000Z", estimatedEnd: "2026-09-30T16:00:00.000Z" },
-          { observedAt: "2026-09-29T10:00:00.000Z", estimatedEnd: "2026-09-30T14:00:00.000Z" },
-        ],
-        hasMore: false,
-      },
-    }));
+describe("MessageDetailView Toplo history", () => {
+  it("loads separate revision and municipal crew histories for the selected Toplo message", async () => {
+    const fetchMock = vi.fn((url: string) => {
+      if (url.startsWith("/api/messages/heating-history?")) {
+        return Promise.resolve(Response.json({
+          history: {
+            nextCursor: null,
+            days: [{
+              reportDate: "2026-09-29",
+              entries: [{ id: "team-1", work: "Проверка", location: "ул. Шипка", equipment: null }],
+            }],
+          },
+        }));
+      }
+      return Promise.resolve(Response.json({
+        history: {
+          entries: [
+            { observedAt: "2026-09-29T11:00:00.000Z", estimatedEnd: "2026-09-30T16:00:00.000Z" },
+            { observedAt: "2026-09-29T10:00:00.000Z", estimatedEnd: "2026-09-30T14:00:00.000Z" },
+          ],
+          hasMore: false,
+        },
+      }));
+    });
     vi.stubGlobal("fetch", fetchMock);
     const queryClient = new QueryClient();
 
@@ -143,6 +156,9 @@ describe("MessageDetailView estimate history", () => {
     const table = await screen.findByRole("table", { name: "История на прогнозата" });
     expect(within(table).getAllByRole("row")).toHaveLength(3);
     expect(fetchMock).toHaveBeenCalledWith("/api/messages/revisions?id=aB3xYz12", expect.anything());
+    const crews = await screen.findByRole("region", { name: "Справки за ремонтните екипи" });
+    expect(within(crews).getByText("Проверка", { exact: false })).toBeVisible();
+    expect(fetchMock).toHaveBeenCalledWith("/api/messages/heating-history?id=aB3xYz12", expect.anything());
   });
 });
 

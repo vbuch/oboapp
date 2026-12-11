@@ -1,10 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import MessagePage, { generateMetadata } from "./page";
 
-const { findByIdMock, revisionHistoryMock } = vi.hoisted(() => ({
+const { findByIdMock, revisionHistoryMock, heatingHistoryMock } = vi.hoisted(() => ({
   findByIdMock: vi.fn(),
   revisionHistoryMock: vi.fn(),
+  heatingHistoryMock: vi.fn(),
 }));
 
 vi.mock("@/lib/db", () => ({
@@ -13,6 +15,10 @@ vi.mock("@/lib/db", () => ({
 
 vi.mock("@/lib/message-revision-history", () => ({
   getMessageRevisionHistory: revisionHistoryMock,
+}));
+
+vi.mock("@/lib/message-heating-history", () => ({
+  getMessageHeatingHistory: heatingHistoryMock,
 }));
 
 vi.mock("next/navigation", () => ({
@@ -48,6 +54,7 @@ describe("shareable message page", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     revisionHistoryMock.mockResolvedValue(null);
+    heatingHistoryMock.mockResolvedValue(null);
     process.env.NEXT_PUBLIC_BASE_URL = "https://oboapp.online";
   });
 
@@ -137,6 +144,21 @@ describe("shareable message page", () => {
 
     expect(html).toContain("Оригинален текст");
     expect(html).not.toContain("История на прогнозата");
+  });
+
+  it("keeps the municipal crew report outside the original text and structured data", async () => {
+    findByIdMock.mockResolvedValue(record({ source: "toplo-bg", summary: undefined }));
+    heatingHistoryMock.mockResolvedValue({ days: [{ reportDate: "2026-09-29", entries: [
+      { id: "municipal", work: "Проверка", equipment: null, location: null },
+    ] }], nextCursor: "older" });
+
+    const html = renderToStaticMarkup(
+      <QueryClientProvider client={new QueryClient()}>{await MessagePage({ params })}</QueryClientProvider>,
+    );
+    expect(html.indexOf("Справки за ремонтните екипи")).toBeGreaterThan(html.indexOf("</section>"));
+    expect(html).toContain("Проверка");
+    expect(html).toContain("Покажи още справки");
+    expect(jsonLd(html).text).toBe("Оригинален текст");
   });
 
   it("returns not found for invalid and missing IDs", async () => {
