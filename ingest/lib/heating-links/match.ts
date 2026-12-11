@@ -1,4 +1,4 @@
-import { readNumberedAddresses, readWorksite, type NumberedAddress } from "./addresses";
+import { readNumberedAddresses, readWorksite, type NumberedAddress, type WorksiteReading } from "./addresses";
 import { municipalStartInstant, toploStartInstant } from "./start";
 
 export interface ToploMatchIncident {
@@ -35,7 +35,7 @@ export interface HeatingLinkDecision {
 
 interface PreparedOutage {
   outage: MunicipalMatchOutage;
-  worksite: NumberedAddress[];
+  worksite: WorksiteReading;
   locations: Set<string>;
 }
 
@@ -66,7 +66,7 @@ function prepareOutages(outages: readonly MunicipalMatchOutage[]): Map<number, P
     }
     const worksite = readWorksite(outage.worksite, outage.affectedAddresses, outage.context);
     const addresses = outage.affectedAddresses.flatMap((address) => readNumberedAddresses(address, outage.context));
-    const locations = new Set([...worksite, ...addresses].map((address) => address.key));
+    const locations = new Set([...worksite.addresses, ...addresses].map((address) => address.key));
     const atStart = grouped.get(start) ?? [];
     atStart.push({ outage, worksite, locations });
     grouped.set(start, atStart);
@@ -119,9 +119,9 @@ function compareIncident(incident: PreparedIncident, municipal: PreparedOutage):
     return null;
   }
   const { outage } = municipal;
-  const worksiteConfirmed = municipal.worksite.length > 0
+  const worksiteConfirmed = municipal.worksite.complete
     && canConfirmKind(outage.kind, incident.type)
-    && municipal.worksite.every((worksite) => incident.addresses.some((reported) => {
+    && municipal.worksite.addresses.every((worksite) => incident.addresses.some((reported) => {
       return reported.key === worksite.key && entrancesConfirmed(worksite, reported);
     }));
   return {

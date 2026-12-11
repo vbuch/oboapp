@@ -87,12 +87,28 @@ describe("Sofia heating outage links", () => {
   it("excludes boundary descriptions, bare venues and unverified ranges", () => {
     for (const addresses of [
       "В карето между ул. Черковна №75А и ул. Врабча №10",
+      "ж.к. Младост 3, в карето между ул. Черковна №75А и ул. Врабча №10",
+      "ж.к. Младост 3, в карето между ул. Врабча №10;\nул. Черковна №75А",
+      "Център, между ул. Черковна №75А и ул. Врабча №10",
       "Ул. Черковна",
       'М-н"Панда"/Мания/',
       "ул. Черковна №75А–76А",
     ]) {
       expect(matchHeatingOutages([{ ...incident, addresses }], [outage])[0].status).toBe("unmatched");
     }
+  });
+
+  it("can use a numbered address listed before a separate boundary clause", () => {
+    const addresses = "ул. Черковна №75А; ж.к. Младост 3, в карето между ул. Врабча №10;\nул. Витоша №12";
+    expect(matchHeatingOutages([{ ...incident, addresses }], [outage])[0]).toMatchObject({
+      status: "matched",
+      candidates: [{ matchedAddresses: ["ул. черковна 75а"] }],
+    });
+  });
+
+  it("does not promote a trailing boundary line after another numbered address", () => {
+    const addresses = "ул. Шипка №5; ж.к. Младост 3, в карето между ул. Врабча №10;\nул. Черковна №75А";
+    expect(matchHeatingOutages([{ ...incident, addresses }], [outage])[0].status).toBe("unmatched");
   });
 
   it("blocks automatic links where there is another affected-only candidate in either direction", () => {
@@ -135,6 +151,29 @@ describe("Sofia heating outage links", () => {
   it("leaves a partial overlap with a multi-building worksite for review", () => {
     const municipal = { ...outage, worksite: "ул. Черковна №75А и №99" };
     expect(matchHeatingOutages([incident], [municipal])[0].status).toBe("review");
+  });
+
+  it.each([
+    "ул. Черковна №75А; ул. Врабча №10–12",
+    "ул. Черковна №75А и ул. Врабча №10–12",
+    "ул. Черковна №75А, №77–79",
+    "ул. Черковна №75А\nМинно-геоложки университет",
+  ])("retains the known building for review when another worksite is unparsed", (worksite) => {
+    expect(matchHeatingOutages([incident], [{ ...outage, worksite, affectedAddresses: [] }])[0]).toMatchObject({
+      status: "review",
+      candidates: [{ matchedAddresses: ["ул. черковна 75а"] }],
+    });
+  });
+
+  it("can confirm all addresses in a fully parsed multi-site worksite", () => {
+    const addresses = "ул. Черковна №75А и ул. Врабча №10";
+    const result = matchHeatingOutages([{ ...incident, addresses }], [{
+      ...outage, worksite: "ул. Черковна №75А;\n\nул. Врабча №10;", affectedAddresses: [],
+    }]);
+    expect(result[0]).toMatchObject({
+      status: "matched",
+      candidates: [{ matchedAddresses: ["ул. врабча 10", "ул. черковна 75а"] }],
+    });
   });
 
   it("deduplicates equivalent captures of the same provider identity", () => {

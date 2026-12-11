@@ -4,15 +4,21 @@ export interface NumberedAddress {
   entrances: string[] | null;
 }
 
+export interface WorksiteReading {
+  addresses: NumberedAddress[];
+  complete: boolean;
+}
+
 type StreetType = "ул" | "бул" | "пл";
 
+const unresolvedAddress: WorksiteReading = { addresses: [], complete: false };
 const streetTypes = new Map<string, StreetType>([
   ["улица", "ул"], ["ул.", "ул"],
   ["булевард", "бул"], ["бул.", "бул"],
   ["площад", "пл"], ["пл.", "пл"],
 ]);
 const markers = /(?<![\p{L}\d])(?:(ж\s*\.?\s*к(?:\.|(?=\s))|жилищен комплекс(?=\s)|кв\.|квартал(?=\s))|(ул\.|улица(?=\s)|бул\.|булевард(?=\s)|пл\.|площад(?=\s))|(бл\.\s*(?:бл\.)?|блокове(?=\s|№)|блок(?=\s|№)))/gu;
-const areaNotice = /^(?:(?:в\s+)?(?:карето|участъка|района)|между|целият?\s+квартал)(?!\p{L})/u;
+const areaNotice = /(?<!\p{L})(?:карето|участъка|района|между|целият?\s+квартал)(?!\p{L})/u;
 const numberSign = /№+\s*(?=\d)/u;
 const trailingNumber = /\s+(?=\d+(?:[а-яa-z])?(?:\s*[,.;(/]|\s+(?:вх\.|вход(?=\s))|\s*$))/u;
 const numberListItem = /^\s*(?:№+\s*)?(\d+)(?:([а-яa-z])(?!\p{L})|[ \t]+([абвгдеa])(?!\p{L}))?(?![\p{L}\d])/u;
@@ -54,7 +60,7 @@ function readBuildings(value: string): { numbers: string[]; rest: string } {
     }
     rest = rest.slice(item[0].length);
     if (rangeContinuation.test(rest)) {
-      return { numbers: [], rest };
+      return { numbers, rest };
     }
     if (/^\s+(?:су|оу|дг|соу|дкц|одз)(?!\p{L})/u.test(rest)) {
       return { numbers, rest };
@@ -84,73 +90,96 @@ function readEntrances(tail: string, buildingCount: number): string[] | null {
   return [...new Set(entries.map((entry) => cleanSuffix(entry.replace(/[.)]$/u, ""))))].sort();
 }
 
-function numberedAddresses(prefix: string, value: string): NumberedAddress[] {
+function numberedAddresses(prefix: string, value: string): WorksiteReading {
   const { numbers, rest } = readBuildings(value);
   const entrances = readEntrances(rest, numbers.length);
-  return numbers.map((number) => ({ key: prefix + number, entrances }));
+  const suffix = rest.trim().replace(/[.,:]+$/u, "").trim();
+  const annotation = /^\([^()]+\)$|^\/[^/]+\/$/u.test(suffix);
+  return {
+    addresses: numbers.map((number) => ({ key: prefix + number, entrances })),
+    complete: numbers.length > 0 && (suffix === "" || annotation || Boolean(entrances?.length)),
+  };
 }
 
 function streetName(name: string): string {
   return cleanName(name.replace(/[,\s]+$/u, ""));
 }
 
-function numberedStreet(type: StreetType, value: string): NumberedAddress[] {
+function numberedStreet(type: StreetType, value: string): WorksiteReading {
   const boundary = numberSign.exec(value) ?? trailingNumber.exec(value);
   if (!boundary) {
-    return [];
+    return unresolvedAddress;
   }
   const name = streetName(value.slice(0, boundary.index));
-  return name ? numberedAddresses(type + ". " + name + " ", value.slice(boundary.index)) : [];
+  return name ? numberedAddresses(type + ". " + name + " ", value.slice(boundary.index)) : unresolvedAddress;
 }
 
-function clauseAddresses(clause: string, context: string): NumberedAddress[] {
+function clauseAddresses(clause: string, context: string): WorksiteReading {
   if (areaNotice.test(clause)) {
-    return [];
+    return unresolvedAddress;
   }
   const parts = [...clause.matchAll(markers)];
   const addresses: NumberedAddress[] = [];
   let currentArea = context;
   let streetSeen = false;
+  let complete = true;
   for (const [index, marker] of parts.entries()) {
-    const value = clause.slice(marker.index + marker[0].length, parts[index + 1]?.index).trim();
+    const following = parts[index + 1];
+    const raw = clause.slice(marker.index + marker[0].length, following?.index).trim();
+    const value = following ? raw.replace(/\s+и$/u, "").trimEnd() : raw;
     const type = streetTypes.get(marker[2]);
     if (type) {
-      addresses.push(...numberedStreet(type, value));
+      const street = numberedStreet(type, value);
+      addresses.push(...street.addresses);
+      complete &&= street.complete;
       streetSeen = true;
     } else if (marker[1]) {
       currentArea = neighborhood(value);
       streetSeen = false;
-    } else if (marker[3] && !streetSeen) {
+    } else if (streetSeen) {
+      // An unqualified block after a numbered street can be part of that
+      // street address or a second site. Keep the street only for review.
+      complete = false;
+    } else {
       const bareArea = index === 0 ? neighborhood(clause.slice(0, marker.index)) : "";
       const area = bareArea && !bareArea.startsWith("цариградски ") ? bareArea : currentArea;
-      if (area) {
-        addresses.push(...numberedAddresses("ж.к. " + area + ", бл. ", value));
-      }
+      const block = area ? numberedAddresses("ж.к. " + area + ", бл. ", value) : unresolvedAddress;
+      addresses.push(...block.addresses);
+      complete &&= block.complete;
     }
   }
-  return addresses;
+  return { addresses, complete: complete && addresses.length > 0 };
+}
+
+function clauses(value: string): string[] {
+  return value.split(/[;\n\r]+/u).map((clause) => clause.trim()).filter(Boolean);
+}
+
+function exactAddressClauses(value: string) {
+  const segments = clauses(cleanText(value));
+  const boundary = segments.findIndex((clause) => areaNotice.test(clause));
+  // A boundary list can continue after line breaks or semicolons.
+  return {
+    segments: boundary < 0 ? segments : segments.slice(0, boundary),
+    hasBoundary: boundary >= 0,
+  };
 }
 
 export function readNumberedAddresses(value: string, context = ""): NumberedAddress[] {
   const area = neighborhood(context);
-  const clean = cleanText(value);
-  return areaNotice.test(clean) ? [] : clean.split(/[;\n\r]+/u).flatMap((clause) => clauseAddresses(clause.trim(), area));
+  const { segments } = exactAddressClauses(value);
+  return segments.flatMap((clause) => clauseAddresses(clause, area).addresses);
 }
 
 /** Some municipal worksites omit the street type while an affected label
  * supplies it. Use that municipality label to disambiguate the street name.
  */
-export function readWorksite(value: string, affected: readonly string[], context?: string): NumberedAddress[] {
-  const direct = readNumberedAddresses(value, context);
-  if (direct.length > 0) {
-    return direct;
-  }
-  const clean = cleanText(value);
-  const boundary = numberSign.exec(clean);
+function readUntypedStreet(clause: string, affected: readonly string[]): WorksiteReading {
+  const boundary = numberSign.exec(clause);
   if (!boundary) {
-    return [];
+    return unresolvedAddress;
   }
-  const name = streetName(clean.slice(0, boundary.index));
+  const name = streetName(clause.slice(0, boundary.index));
   const types = new Set<StreetType>();
   for (const label of affected) {
     const explicit = /^(ул\.|бул\.|пл\.|улица\s|булевард\s|площад\s)\s*(.*)$/u.exec(cleanText(label));
@@ -164,8 +193,24 @@ export function readWorksite(value: string, affected: readonly string[], context
     }
   }
   if (types.size !== 1) {
-    return [];
+    return unresolvedAddress;
   }
   const type = [...types][0];
-  return numberedStreet(type, clean);
+  return numberedStreet(type, clause);
+}
+
+export function readWorksite(value: string, affected: readonly string[], context = ""): WorksiteReading {
+  const area = neighborhood(context);
+  const { segments, hasBoundary } = exactAddressClauses(value);
+  const readings = segments.map((clause) => {
+    const direct = clauseAddresses(clause, area);
+    if (direct.addresses.length > 0 || !clause.matchAll(markers).next().done) {
+      return direct;
+    }
+    return readUntypedStreet(clause, affected);
+  });
+  return {
+    addresses: readings.flatMap((reading) => reading.addresses),
+    complete: !hasBoundary && readings.length > 0 && readings.every((reading) => reading.complete),
+  };
 }
