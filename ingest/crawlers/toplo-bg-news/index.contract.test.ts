@@ -8,6 +8,8 @@ import { slideReports, type SlideTranscription } from "./slides";
 const title = "Актуална информация за засегнатите абонатни станции";
 const articleUrl = "https://toplo.bg/ref_1012";
 const imageUrl = new URL("/media/новини/1012as1.jpg", articleUrl).href;
+const mapUrl = new URL("/media/новини/outage-map.jpg", articleUrl).href;
+const mapCaption = 'Карта на авариите в ТР "София Изток" за периода от 7 до 13 декември 2026 г.';
 const context = { articleUrl, imageUrl, articleDate: "2026-12-10", imageSha256: "ab".repeat(32) };
 const archiveEntry = (heading: string, href: string) => `<div class="news">
   <div class="date"><div>10 </div><div>Декември 2026</div></div>
@@ -30,7 +32,7 @@ function jpeg(version: number) {
   });
 }
 
-function crawlFixture() {
+function crawlFixture(articleHtml = article) {
   const checkpoints = new Map<string, HeatingSlideCheckpoint>();
   const observations = new Map<string, HeatingReportInput>();
   const sink = {
@@ -66,11 +68,11 @@ function crawlFixture() {
   const pages = new Map([
     [archiveUrl("2026-12", 0), archiveEntry("Друго", "other") + "<script>window.newsCount=2;</script>"],
     [archiveUrl("2026-12", 1), archiveEntry(title, "ref_1012") + "<script>window.newsCount=2;</script>"],
-    [articleUrl, article],
+    [articleUrl, articleHtml],
   ]);
   let imageVersion = 0;
   const fetcher = vi.fn(async (url: RequestInfo | URL) => {
-    if (url === imageUrl) {
+    if (url === imageUrl || url === mapUrl) {
       return jpeg(imageVersion);
     }
     const body = pages.get(String(url));
@@ -104,10 +106,44 @@ describe("Toplo bulletin source", () => {
     expect(readArchive(html)).toEqual({
       candidates: [{ url: articleUrl, date: context.articleDate }], pageSize: 2, total: 15,
     });
-    expect(readBulletin(article)).toEqual({ articleDate: context.articleDate, images: [imageUrl] });
+    expect(readBulletin(article)).toEqual({ articleDate: context.articleDate, images: [{ url: imageUrl }] });
     expect(() => readBulletin(article.replace("/media/новини/1012as1.jpg", "https://other.bg/media/logo.jpg")))
       .toThrow("origin");
     expect(() => readArchive("<html>Unavailable</html>")).toThrow("count");
+  });
+
+  it("archives the publisher's captioned outage map without asking vision to interpret it", async () => {
+    const mapHtml = `<p><img src="${mapUrl}" alt=""></p><p>${mapCaption.replace("за периода", "\nза периода")}</p>`;
+    const articleWithMap = article.replace("</div></div></main>", mapHtml + "</div></div></main>");
+    const { options } = crawlFixture(articleWithMap);
+    const readSlide = vi.fn(async () => restored);
+
+    await collectToploNews({ ...options, readSlide });
+
+    expect(readSlide).toHaveBeenCalledOnce();
+    const saved = options.sink.save.mock.calls.map(([report]) => report);
+    const map = saved.find(({ payload }) => payload.kind === "outage-map");
+    expect(map).toMatchObject({
+      reportDate: context.articleDate,
+      sourceUrl: articleUrl,
+      payload: { caption: mapCaption, effectiveDate: null, imageUrl: mapUrl, imageSha256: expect.stringMatching(/^[a-f0-9]{64}$/u) },
+    });
+    expect(map?.message).toBeUndefined();
+    if (!map) {
+      throw new Error("Missing outage map report");
+    }
+    expect(saved.find(({ capture }) => capture)?.payload.memberIds).toContain(heatingReportId(map));
+  });
+
+  it("uses a preceding map introduction and stops at another image", () => {
+    const intro = "Към актуалната справка публикуваме и карта на авариите за следващите дни.";
+    const map = `<p><img src="${mapUrl}"></p>`;
+    const articleWithMap = (paragraph: string) => article.replace("</div></div></main>",
+      `<p>${intro}</p>${paragraph}<p>&nbsp;</p>${map}</div></div></main>`);
+    expect(readBulletin(articleWithMap("<p>Очаквано възстановяване в петък.</p>")).images)
+      .toContainEqual({ url: mapUrl, mapCaption: intro });
+    expect(readBulletin(articleWithMap(`<p><img src="${imageUrl}"></p>`)).images)
+      .toContainEqual({ url: mapUrl });
   });
 
   it("retains effective dates and totals without attributing system counts to each address", () => {

@@ -4,7 +4,7 @@ import { getSofiaDateKey, shiftCalendarDate } from "@oboapp/shared";
 import { heatingReportId, type HeatingReportInput, type HeatingSlideCheckpoint } from "../../lib/heating-reports";
 import type { SourceImage } from "../../lib/source-vision";
 import { downloadHtml, downloadSlide } from "./download";
-import { archiveUrl, readArchive, readBulletin } from "./news";
+import { archiveUrl, readArchive, readBulletin, type BulletinImage } from "./news";
 import {
   normalizeSlideTranscription,
   readToploSlide,
@@ -69,16 +69,30 @@ async function findRecentBulletins(fetcher: typeof fetch, today: string, days: n
   return articles;
 }
 
-async function saveSlide(
-  articleUrl: string, articleDate: string, imageUrl: string,
+async function saveArticleImage(
+  articleUrl: string, articleDate: string, { url: imageUrl, mapCaption }: BulletinImage,
   options: CrawlOptions, fetcher: typeof fetch,
 ): Promise<{ imageUrl: string; imageSha256: string; memberIds: string[] }> {
   const image = await downloadSlide(imageUrl, fetcher);
   const imageSha256 = createHash("sha256").update(image.bytes).digest("hex");
+  const { sink } = options;
+  if (mapCaption) {
+    const report: HeatingReportInput = {
+      source: "toplo-bg-news",
+      dataset: "slides",
+      itemKey: `${articleUrl}|${imageUrl}|outage-map`,
+      reportDate: articleDate,
+      sourceUrl: articleUrl,
+      payload: {
+        kind: "outage-map", articleDate, effectiveDate: null, imageUrl, imageSha256, caption: mapCaption,
+      },
+    };
+    await sink.save(report);
+    return { imageUrl, imageSha256, memberIds: [heatingReportId(report)] };
+  }
   const fingerprint = createHash("sha256")
     .update(JSON.stringify([TOPLO_EXTRACTION_VERSION, articleDate, imageUrl, imageSha256])).digest("hex");
   const context = { articleUrl, articleDate, imageUrl, imageSha256 };
-  const { sink } = options;
   let checkpoint = await sink.getSlideCheckpoint(articleUrl, fingerprint);
   if (!checkpoint) {
     const raw = await (options.readSlide ?? readToploSlide)(image);
@@ -113,11 +127,11 @@ export async function collectToploNews(options: CrawlOptions): Promise<void> {
         throw new Error("Toplo archive and bulletin publication dates differ");
       }
       const observedImages = [];
-      for (const imageUrl of images) {
+      for (const image of images) {
         try {
-          observedImages.push(await saveSlide(articleUrl, articleDate, imageUrl, options, fetcher));
+          observedImages.push(await saveArticleImage(articleUrl, articleDate, image, options, fetcher));
         } catch (cause) {
-          errors.push(new Error(`Could not process Toplo slide ${imageUrl}`, { cause }));
+          errors.push(new Error(`Could not process Toplo image ${image.url}`, { cause }));
         }
       }
       if (observedImages.length === images.length) {
