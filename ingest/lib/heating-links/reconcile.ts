@@ -57,6 +57,19 @@ const outagePayload = z.object({
   addresses: z.array(z.object({ label: z.string() })).nullish(),
 });
 
+function sourceReadTime(report: HeatingReport): number {
+  const { sourceReadAt } = report.payload;
+  const publishedAt = Date.parse(report.observedAt);
+  if (sourceReadAt === undefined) {
+    return publishedAt;
+  }
+  const readAt = Date.parse(z.iso.datetime().parse(sourceReadAt));
+  if (readAt > publishedAt) {
+    throw new Error("A municipal outage capture was read after publication");
+  }
+  return readAt;
+}
+
 async function loadMunicipalArchive(db: LinkStorage, since: string, through: string) {
   const { captures, truncated } = await db.heatingReports.findMunicipalOutageCaptures(getSofiaDayRange(since).start, through);
   if (truncated) {
@@ -85,10 +98,13 @@ function readOutages(
 ) {
   const outages = new Map<string, MunicipalOutage>();
   const invalidOutageIds = new Set<string>();
-  // Keep the latest version of each incident from an actual completed capture.
-  captures.sort((left, right) => right.observedAt.localeCompare(left.observedAt) || right.id.localeCompare(left.id));
+  // Overlapping crawls may finish writing in a different order than they read the feed.
+  const ordered = captures.map((capture) => ({ capture, readAt: sourceReadTime(capture) }))
+    .sort((left, right) => right.readAt - left.readAt
+      || right.capture.observedAt.localeCompare(left.capture.observedAt)
+      || right.capture.id.localeCompare(left.capture.id));
   const seen = new Set<string>();
-  for (const capture of captures) {
+  for (const { capture } of ordered) {
     for (const id of memberLists.get(capture.id) ?? []) {
       const report = reports.get(id);
       if (!report || report.source !== municipality || report.dataset !== "outages" || report.itemKey === "summary"
@@ -129,7 +145,7 @@ function readOutages(
       });
     }
   }
-  return { outages, invalidOutageIds };
+  return { outages, invalidOutageIds, newestCapture: ordered[0]?.capture };
 }
 
 async function loadToploArchive(db: LinkStorage, since: string, through: string) {
@@ -174,8 +190,15 @@ async function loadToploArchive(db: LinkStorage, since: string, through: string)
 async function planDecisions(db: LinkStorage, decisions: HeatingOutageLink[]): Promise<PlannedDecision[]> {
   const planned: PlannedDecision[] = [];
   for (let offset = 0; offset < decisions.length; offset += 20) {
-    const batch = await Promise.all(decisions.slice(offset, offset + 20).map(async (decision) => {
-      const previous = await db.heatingOutageLinks.findLatestForToplo(decision.toploIncidentId, locality);
+    const batch = await Promise.all(decisions.slice(offset, offset + 20).map(async (candidate) => {
+      const { toploIncidentId, status } = candidate;
+      const [previous, owner] = await Promise.all([
+        db.heatingOutageLinks.findLatestForToplo(toploIncidentId, locality),
+        status === "matched"
+          ? db.heatingOutageLinks.findMatchOwner(locality, candidate.candidates[0].outageId)
+          : null,
+      ]);
+      const decision = owner && owner !== toploIncidentId ? { ...candidate, status: "review" as const } : candidate;
       if (previous?.status === "review" && decision.status !== "review") {
         // A narrower batch can stop seeing contenders. Keep historical ambiguity for review.
         return { decision: previous, previous, heldForReview: true };
@@ -193,7 +216,16 @@ async function publishDecisions(
   activeOutageIds: ReadonlyMap<string, MunicipalOutage>,
 ) {
   let saved = 0;
-  for (const { decision, previous } of planned) {
+  for (const entry of planned) {
+    const { previous } = entry;
+    if (entry.decision.status === "matched") {
+      const { toploIncidentId, candidates } = entry.decision;
+      const owner = await db.heatingOutageLinks.claimMatchOwner(locality, candidates[0].outageId, toploIncidentId);
+      if (owner !== toploIncidentId) {
+        entry.decision = { ...entry.decision, status: "review" };
+      }
+    }
+    const { decision } = entry;
     if (previous && ((previous.ruleVersion === decision.ruleVersion && previous.status === decision.status
       && previous.startAt === decision.startAt && JSON.stringify(previous.candidates) === JSON.stringify(decision.candidates))
       || (previous.status === "unmatched" && decision.status === "unmatched"))) {
@@ -226,8 +258,7 @@ export async function reconcileHeatingLinks(db: LinkStorage, options: ReconcileO
     loadMunicipalArchive(db, since, evaluatedAt),
     loadToploArchive(db, since, evaluatedAt),
   ]);
-  const { outages, invalidOutageIds } = readOutages(municipal.reports, municipal.captures, municipal.memberLists);
-  const newestCapture = municipal.captures[0];
+  const { outages, invalidOutageIds, newestCapture } = readOutages(municipal.reports, municipal.captures, municipal.memberLists);
   const decisions: HeatingOutageLink[] = [];
   if (newestCapture) {
     const matches = matchHeatingOutages(
@@ -242,7 +273,7 @@ export async function reconcileHeatingLinks(db: LinkStorage, options: ReconcileO
       let relatedCapture: HeatingReport | undefined;
       for (const { outageId } of match.candidates) {
         const candidateCapture = outages.get(outageId)?.capture;
-        if (candidateCapture && (!relatedCapture || relatedCapture.observedAt < candidateCapture.observedAt)) {
+        if (candidateCapture && (!relatedCapture || sourceReadTime(relatedCapture) < sourceReadTime(candidateCapture))) {
           relatedCapture = candidateCapture;
         }
       }
@@ -259,8 +290,8 @@ export async function reconcileHeatingLinks(db: LinkStorage, options: ReconcileO
     }
   }
   const planned = await planDecisions(db, decisions);
-  const current = planned.map(({ decision }) => decision);
   const saved = options.apply ? await publishDecisions(db, planned, outages) : 0;
+  const current = planned.map(({ decision }) => decision);
   return {
     mode: options.apply ? "apply" : "dry-run",
     since,

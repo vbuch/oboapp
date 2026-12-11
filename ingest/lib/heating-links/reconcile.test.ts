@@ -47,6 +47,13 @@ function testStorage() {
   const snapshots = [snapshot("2026-12-10T17:00:00.000Z", [incident])];
   const reports = [capture, outage];
   const decisions = new Map<string, HeatingOutageLink>();
+  const matchOwners = new Map<string, string>();
+  const findMatchOwner = vi.fn(async (_locality: string, outageId: string) => matchOwners.get(outageId) ?? null);
+  const claimMatchOwner = vi.fn(async (_locality: string, outageId: string, toploIncidentId: string) => {
+    const owner = matchOwners.get(outageId) ?? toploIncidentId;
+    matchOwners.set(outageId, owner);
+    return owner;
+  });
   const findRange = vi.fn(async (_source: string, _locality: string, after: string, through: string) => {
     return {
       snapshots: snapshots.filter(({ observedAt }) => observedAt > after && observedAt <= through),
@@ -72,14 +79,14 @@ function testStorage() {
   const db = {
     sourceSnapshots: { findRange },
     heatingReports: { findMunicipalOutageCaptures, findByIds },
-    heatingOutageLinks: { save, findLatestForToplo },
+    heatingOutageLinks: { save, findLatestForToplo, findMatchOwner, claimMatchOwner },
   } as unknown as OboDb;
-  return { db, save, decisions, reports, snapshots, findRange, findMunicipalOutageCaptures, findByIds };
+  return { db, save, decisions, reports, snapshots, findRange, findMunicipalOutageCaptures, findByIds, claimMatchOwner };
 }
 
 describe("reconciling municipal heating links", () => {
   it("reports evidence without writing on a dry run and safely replays an applied batch", async () => {
-    const { db, save } = testStorage();
+    const { db, save, claimMatchOwner } = testStorage();
     const report = await reconcileHeatingLinks(db, { now });
     expect(report).toMatchObject({
       mode: "dry-run", matched: 1, saved: 0, toploIncidents: 1, municipalOutages: 1,
@@ -95,6 +102,7 @@ describe("reconciling municipal heating links", () => {
       }],
     });
     expect(save).not.toHaveBeenCalled();
+    expect(claimMatchOwner).not.toHaveBeenCalled();
     expect(await reconcileHeatingLinks(db, { now, apply: true })).toMatchObject({ saved: 1 });
     expect(await reconcileHeatingLinks(db, { now, apply: true })).toMatchObject({ saved: 0 });
     expect(save).toHaveBeenCalledOnce();
@@ -108,6 +116,28 @@ describe("reconciling municipal heating links", () => {
     expect(result).toMatchObject({ matched: 0, review: 2, saved: 2 });
     expect(decisions.get(incident.id)?.status).toBe("review");
     expect(decisions.get("late-item")?.status).toBe("review");
+  });
+
+  it("keeps a second owner in review when the previous match falls outside the scan window", async () => {
+    const { db, reports, snapshots, decisions } = testStorage();
+    await reconcileHeatingLinks(db, { now, apply: true });
+
+    reports[0] = { ...capture, observedAt: "2026-12-11T10:01:00.000Z" };
+    const lateIncident = { ...incident, id: "narrow-window-contender" };
+    snapshots.push(snapshot("2026-12-11T11:00:00.000Z", [lateIncident]));
+    const options = { now, days: 1 };
+    expect(await reconcileHeatingLinks(db, options)).toMatchObject({ matched: 0, review: 1, saved: 0 });
+    expect(await reconcileHeatingLinks(db, { ...options, apply: true }))
+      .toMatchObject({ matched: 0, review: 1, saved: 1 });
+    expect(decisions.get(lateIncident.id)?.status).toBe("review");
+  });
+
+  it("reports the applied review when a concurrent run gets the reservation first", async () => {
+    const { db, claimMatchOwner, decisions } = testStorage();
+    claimMatchOwner.mockResolvedValueOnce("concurrent-contender");
+    const result = await reconcileHeatingLinks(db, { now, apply: true });
+    expect(result).toMatchObject({ matched: 0, review: 1, saved: 1 });
+    expect(decisions.get(incident.id)?.status).toBe("review");
   });
 
   it("keeps historical ambiguity when one contender falls outside a later scan window", async () => {
@@ -187,5 +217,30 @@ describe("reconciling municipal heating links", () => {
     await reconcileHeatingLinks(db, { now: new Date("2026-12-11T18:00:00.000Z"), days: 1, apply: true });
     expect(save).toHaveBeenCalledOnce();
     expect(decisions.get(incident.id)?.status).toBe("matched");
+  });
+
+  it("uses the newer municipal reading when an earlier download finishes last", async () => {
+    const { db, reports } = testStorage();
+    const stale = {
+      ...outage,
+      id: "stale-outage",
+      observedAt: "2026-12-10T18:00:00.000Z",
+      payload: { ...outage.payload, location: "ул. Друг адрес №1", addresses: [] },
+    };
+    reports[0] = {
+      ...capture,
+      observedAt: "2026-12-10T17:10:00.000Z",
+      payload: { ...capture.payload, sourceReadAt: "2026-12-10T17:05:00.000Z" },
+    };
+    reports.push(stale, {
+      ...capture,
+      id: "stale-capture",
+      observedAt: "2026-12-10T18:05:00.000Z",
+      payload: { memberIds: [stale.id], sourceReadAt: "2026-12-10T16:05:00.000Z" },
+    });
+    expect(await reconcileHeatingLinks(db, { now })).toMatchObject({
+      matched: 1,
+      decisions: [{ municipalCaptureId: capture.id }],
+    });
   });
 });

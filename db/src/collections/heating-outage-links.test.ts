@@ -64,6 +64,21 @@ function store() {
 }
 
 describe("heating outage link history", () => {
+  it("keeps one outage owner across concurrent runs and out of the decision index", async () => {
+    const { repo } = store();
+    const { locality, toploIncidentId } = decision;
+    const { outageId } = decision.candidates[0];
+    expect(await repo.findMatchOwner(locality, outageId)).toBeNull();
+    const first = repo.claimMatchOwner(locality, outageId, toploIncidentId);
+    const second = repo.claimMatchOwner(locality, outageId, "another-item");
+    const [winner, retry] = await Promise.all([first, second]);
+    expect([toploIncidentId, "another-item"]).toContain(winner);
+    expect(retry).toBe(winner);
+    expect(await repo.findMatchOwner(locality, outageId)).toBe(winner);
+    expect(await repo.findMatchOwner(locality, outageId + "x")).toBeNull();
+    expect(await repo.findLatestForToplo(winner, locality)).toBeNull();
+  });
+
   it("keeps every decision and returns the later evaluation after out-of-order delivery", async () => {
     const { rows, repo } = store();
     expect(await repo.findLatestForToplo(decision.toploIncidentId, "bg.sofia")).toBeNull();
